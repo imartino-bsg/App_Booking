@@ -169,6 +169,8 @@ final class InstallController
             return ['errors' => ['db' => 'Creazione delle tabelle non riuscita: ' . $e->getMessage()], 'old' => $old];
         }
         $state['db'] = ['dsn' => $dsn, 'user' => $old['db_user'], 'pass' => $pass, 'host' => $old['db_host'], 'name' => $old['db_name']];
+        // Da qui la sessione custodisce le credenziali del database: nuovo identificativo, contro la fissazione.
+        $this->session->regenerate();
 
         return null;
     }

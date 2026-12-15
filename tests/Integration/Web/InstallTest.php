@@ -27,6 +27,7 @@ final class InstallTest extends DbTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        unset($_SERVER['SCRIPT_NAME']); // sotto PHPUnit vale vendor/bin/phpunit: il percorso base deve essere vuoto
         $this->oldErrorLog = ini_set('error_log', '/dev/null');
         $this->session = Session::forTesting();
         $this->mailer = new ArrayMailer();
@@ -230,6 +231,18 @@ final class InstallTest extends DbTestCase
         $this->assertStringContainsString('Connessione al database non riuscita: ', $r->body);
         $this->assertStringNotContainsString('password-sbagliata', $r->body);
         $this->assertStringContainsString('data-step="2"', $this->get()->body);
+    }
+
+    public function test_session_id_is_regenerated_after_database_step(): void
+    {
+        $this->passRequirements();
+        $before = $this->session->id();
+
+        $this->post($this->dbData(['db_pass' => 'password-sbagliata']));
+        $this->assertSame($before, $this->session->id(), 'un passo 2 fallito non rigenera');
+
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertNotSame($before, $this->session->id());
     }
 
     public function test_step_validation_messages(): void

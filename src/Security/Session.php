@@ -11,10 +11,13 @@ final class Session
     private bool $started = false;
     /** @var array<string,mixed>|null null = sessione PHP reale */
     private ?array $memory;
+    /** Identificativo simulato della sessione in memoria, cambiato da regenerate(). */
+    private string $memoryId;
 
     private function __construct(?array $memory, private readonly bool $secure, private readonly string $cookiePath)
     {
         $this->memory = $memory;
+        $this->memoryId = bin2hex(random_bytes(16));
     }
 
     /** Sessione reale, avviata solo al primo utilizzo (le pagine che non la toccano non inviano cookie). */
@@ -81,9 +84,21 @@ final class Session
         unset($_SESSION[$k]);
     }
 
+    /** Identificativo della sessione (avvia quella reale se serve). */
+    public function id(): string
+    {
+        if ($this->memory !== null) {
+            return $this->memoryId;
+        }
+        $this->ensureStarted();
+
+        return (string) session_id();
+    }
+
     public function regenerate(): void
     {
         if ($this->memory !== null) {
+            $this->memoryId = bin2hex(random_bytes(16));
             return;
         }
         $this->ensureStarted();
