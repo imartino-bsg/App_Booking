@@ -28,6 +28,7 @@ use App\Notify\IcsGenerator;
 use App\Notify\MessageFactory;
 use App\Notify\NotificationLog;
 use App\Notify\NotificationService;
+use App\Notify\Notifier;
 use App\Notify\PseudoCron;
 use App\Notify\ReminderScheduler;
 use App\Notify\SmtpMailer;
@@ -39,6 +40,7 @@ use App\Security\Role;
 use App\Security\Session;
 use App\Support\Branding;
 use App\Web\AccountController;
+use App\Web\AdminAgendaController;
 use App\Web\AdminAuthController;
 use App\Web\BookingApiController;
 use App\Web\BookingController;
@@ -151,6 +153,12 @@ final class App
         $this->services['mailer'] = $m;
     }
 
+    /** Sostituisce il notificatore (test, con SpyNotifier); da chiamare prima di usare BookingService e agenda. */
+    public function useNotifier(Notifier $n): void
+    {
+        $this->services['notifier'] = $n;
+    }
+
     /** Rilascia il lock di sessione prima dell'invio della risposta; no-op se non è mai stata usata. */
     public function closeSession(): void
     {
@@ -230,7 +238,7 @@ final class App
         });
     }
 
-    public function notifier(): NotificationService
+    public function notifier(): Notifier
     {
         return $this->service('notifier', fn () => new NotificationService(
             [new EmailChannel($this->mailer())],
@@ -266,11 +274,16 @@ final class App
         return $this->service('operators', fn () => new OperatorRepository($this->db()));
     }
 
+    public function schedule(): ScheduleRepository
+    {
+        return $this->service('schedule', fn () => new ScheduleRepository($this->db()));
+    }
+
     public function dayContextLoader(): DayContextLoader
     {
         return $this->service('dayContextLoader', fn () => new DayContextLoader(
             $this->operators(),
-            new ScheduleRepository($this->db()),
+            $this->schedule(),
             $this->appointments(),
             (string) $this->config->get('app.timezone', 'Europe/Rome'),
         ));
@@ -410,6 +423,33 @@ final class App
         $this->router->add('POST', '/account/appuntamenti/{id}/disdici', fn (Request $r) => $account()->cancel($r));
         $this->router->add('GET', '/account/appuntamenti/{id}.ics', fn (Request $r) => $account()->ics($r));
         $this->router->add('POST', '/account/richiesta-cancellazione', fn (Request $r) => $account()->requestDeletion($r));
+
+        $agenda = fn (): AdminAgendaController => $this->service('adminAgendaController', fn () => new AdminAgendaController(
+            fn (Request $r): ?Response => $this->requireAdmin($r, Role::Owner),
+            $this->adminAuth(),
+            $this->bookingService(),
+            $this->appointments(),
+            $this->schedule(),
+            $this->operators(),
+            $this->services(),
+            $this->customers(),
+            $this->dayContextLoader(),
+            $this->notifier(),
+            $this->csrf(),
+            $this->view,
+            $this->branding(),
+            $this->clock(),
+            $this->basePath,
+            fn () => $this->closeSession(),
+        ));
+        $this->router->add('GET', '/admin', fn (Request $r) => $agenda()->page($r));
+        $this->router->add('GET', '/admin/api/day', fn (Request $r) => $agenda()->day($r));
+        $this->router->add('POST', '/admin/api/appointments', fn (Request $r) => $agenda()->create($r));
+        $this->router->add('PUT', '/admin/api/appointments/{id}', fn (Request $r) => $agenda()->update($r));
+        $this->router->add('DELETE', '/admin/api/appointments/{id}', fn (Request $r) => $agenda()->cancel($r));
+        $this->router->add('POST', '/admin/api/blocks', fn (Request $r) => $agenda()->createBlock($r));
+        $this->router->add('DELETE', '/admin/api/blocks/{id}', fn (Request $r) => $agenda()->deleteBlock($r));
+        $this->router->add('GET', '/admin/api/customers', fn (Request $r) => $agenda()->customers($r));
 
         $privacy = fn (): PrivacyController => $this->service('privacyController', fn () => new PrivacyController(
             $this->settings(),
