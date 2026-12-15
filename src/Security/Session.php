@@ -14,16 +14,20 @@ final class Session
     /** Identificativo simulato della sessione in memoria, cambiato da regenerate(). */
     private string $memoryId;
 
-    private function __construct(?array $memory, private readonly bool $secure, private readonly string $cookiePath)
-    {
+    private function __construct(
+        ?array $memory,
+        private readonly bool $secure,
+        private readonly string $cookiePath,
+        private readonly ?string $savePath = null,
+    ) {
         $this->memory = $memory;
         $this->memoryId = bin2hex(random_bytes(16));
     }
 
     /** Sessione reale, avviata solo al primo utilizzo (le pagine che non la toccano non inviano cookie). */
-    public static function lazy(bool $secure, string $cookiePath = '/'): self
+    public static function lazy(bool $secure, string $cookiePath = '/', ?string $savePath = null): self
     {
-        return new self(null, $secure, $cookiePath === '' ? '/' : $cookiePath);
+        return new self(null, $secure, $cookiePath === '' ? '/' : $cookiePath, $savePath);
     }
 
     public static function forTesting(): self
@@ -31,14 +35,41 @@ final class Session
         return new self([], false, '/');
     }
 
+    /** Cartella dei file di sessione (null = quella predefinita del server). */
+    public function savePath(): ?string
+    {
+        return $this->savePath;
+    }
+
+    /**
+     * Impostazioni da applicare prima di session_start(). Sugli hosting condivisi la cartella di sessione predefinita
+     * è comune a tutti i siti e un cron del server la ripulisce dopo circa 24 minuti: usiamo una cartella nostra
+     * (sotto data/, già protetta da data/.htaccess) con la nostra raccolta dei rifiuti, così la durata è rispettata.
+     */
+    public function prepareStorage(): void
+    {
+        ini_set('session.gc_maxlifetime', (string) self::LIFETIME);
+        ini_set('session.gc_probability', '1');
+        ini_set('session.gc_divisor', '100');
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        if ($this->savePath === null) {
+            return;
+        }
+        if (!is_dir($this->savePath) && !@mkdir($this->savePath, 0700, true) && !is_dir($this->savePath)) {
+            // Cartella non creabile: si resta su quella del server piuttosto che bloccare il sito.
+            error_log('Sessione: cartella non creabile, uso quella predefinita: ' . $this->savePath);
+            return;
+        }
+        ini_set('session.save_path', $this->savePath);
+    }
+
     public function start(bool $secure): void
     {
         if ($this->memory !== null || $this->started) {
             return;
         }
-        ini_set('session.gc_maxlifetime', (string) self::LIFETIME);
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
+        $this->prepareStorage();
         session_set_cookie_params([
             'lifetime' => self::LIFETIME,
             'path' => $this->cookiePath,

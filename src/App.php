@@ -177,7 +177,7 @@ final class App
         return $this->service('session', function () {
             $secure = $this->config->isInstalled() ? !$this->config->isDev() : self::requestIsHttps();
 
-            return Session::lazy($secure, $this->basePath === '' ? '/' : $this->basePath);
+            return Session::lazy($secure, $this->basePath === '' ? '/' : $this->basePath, $this->dataDir() . '/sessions');
         });
     }
 

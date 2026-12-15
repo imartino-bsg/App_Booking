@@ -38,6 +38,14 @@ final class AppTest extends TestCase
         return new App(InstallConfig::load('/tmp/nope.php'));
     }
 
+    public function test_sessions_are_stored_under_the_data_folder(): void
+    {
+        InstallConfig::write($this->path, ['db' => ['dsn' => 'mysql:host=127.0.0.1'], 'paths' => ['data' => '/srv/salone/data']]);
+        $app = new App(InstallConfig::load($this->path));
+
+        $this->assertSame('/srv/salone/data/sessions', $app->session()->savePath());
+    }
+
     public function test_unknown_route_returns_404_when_installed(): void
     {
         $this->assertSame(404, $this->installed()->handle(new Request('GET', '/nope'))->status);
