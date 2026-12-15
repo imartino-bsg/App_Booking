@@ -49,6 +49,7 @@ use App\Web\CatalogSelection;
 use App\Web\GoogleAuthController;
 use App\Web\MediaController;
 use App\Web\PrivacyController;
+use App\Web\ShowcaseController;
 use RuntimeException;
 
 final class App
@@ -489,5 +490,18 @@ final class App
             $this->branding(),
         ));
         $this->router->add('GET', '/privacy', fn (Request $r) => $privacy()->page($r));
+
+        $showcase = fn (): ShowcaseController => $this->service('showcaseController', fn () => new ShowcaseController(
+            $this->services(),
+            $this->operators(),
+            $this->schedule(),
+            $this->settings(),
+            $this->config,
+            $this->view,
+            $this->branding(),
+            $this->clock(),
+            $this->basePath,
+        ));
+        $this->router->add('GET', '/', fn (Request $r) => $showcase()->home($r));
     }
 }

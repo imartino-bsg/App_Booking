@@ -44,13 +44,25 @@ abstract class WebTestCase extends DbTestCase
         $this->dataDir = sys_get_temp_dir() . '/web_data_' . bin2hex(random_bytes(5));
         mkdir($this->dataDir . '/uploads', 0775, true);
 
+        $this->buildApp([]);
+    }
+
+    /** Ricostruisce l'applicazione con valori di branding diversi (stessa sessione, orologio, mailer e cartella dati). */
+    protected function rebuildApp(array $branding): void
+    {
+        $this->buildApp($branding);
+    }
+
+    /** @param array<string,string> $branding sovrascrive i valori di branding predefiniti */
+    private function buildApp(array $branding): void
+    {
         $path = sys_get_temp_dir() . '/web_app_' . bin2hex(random_bytes(5)) . '.php';
         InstallConfig::write($path, [
             'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
             'app' => ['env' => 'dev', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
             'paths' => ['data' => $this->dataDir],
             'google' => ['fake' => true],
-            'branding' => ['salon_name' => 'Salone Rosa'],
+            'branding' => $branding + ['salon_name' => 'Salone Rosa'],
         ]);
         $_SERVER['SCRIPT_NAME'] = '/index.php';
         try {

@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/base.css">
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/admin.css">
 <?php if (isset($branding)): ?>
-    <style><?= $branding->cssVariables() /* sicuro: solo valori validati/costanti */ ?></style>
+<?php include __DIR__ . '/../partials/theme.php'; ?>
 <?php endif; ?>
 </head>
 <body class="admin">
