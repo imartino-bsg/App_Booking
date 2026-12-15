@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Db;
 
 use PDO;
+use PDOException;
 use Throwable;
 
 final class Database
@@ -15,12 +16,34 @@ final class Database
         $this->pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
     }
 
-    public static function connect(string $dsn, string $user, string $pass): self
-    {
-        return new self(new PDO($dsn, $user, $pass, [
-            PDO::ATTR_EMULATE_PREPARES => false,
-            PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci",
-        ]));
+    /**
+     * Un errore di connessione diventa una nuova PDOException senza l'originale incatenata (il suo stack trace
+     * conterrebbe DSN, utente e password passati a PDO) e con l'utente tolto dal messaggio; resta il codice
+     * dell'errore (es. [1045], [2002]) per la diagnosi. #[\SensitiveParameter] nasconde gli argomenti dallo
+     * stack trace di questo metodo da PHP 8.2 (in 8.1 l'attributo è ignorato senza errori).
+     */
+    public static function connect(
+        #[\SensitiveParameter] string $dsn,
+        #[\SensitiveParameter] string $user,
+        #[\SensitiveParameter] string $pass,
+    ): self {
+        try {
+            $pdo = new PDO($dsn, $user, $pass, [
+                PDO::ATTR_EMULATE_PREPARES => false,
+                PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci",
+            ]);
+        } catch (PDOException $e) {
+            $message = $e->getMessage();
+            if ($user !== '') {
+                $message = str_replace("'" . $user . "'@", "'***'@", $message);
+            }
+            if ($pass !== '') {
+                $message = str_replace($pass, '***', $message);
+            }
+            throw new PDOException($message, is_int($e->getCode()) ? $e->getCode() : 0);
+        }
+
+        return new self($pdo);
     }
 
     public function pdo(): PDO

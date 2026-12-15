@@ -9,15 +9,32 @@ if (PHP_SAPI === 'cli-server') {
     }
 }
 
+// Gli errori finiscono nel registro di PHP, mai nella pagina: niente percorsi, query o credenziali al visitatore.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
 require __DIR__ . '/vendor/autoload.php';
 
-$config = App\Config\InstallConfig::load(__DIR__ . '/data/config.php');
-$app = new App\App($config, __DIR__);
-$response = $app->handle(App\Http\Request::fromGlobals());
+$app = null;
+$installed = false;
+$path = '/';
+try {
+    $request = App\Http\Request::fromGlobals();
+    $path = $request->path;
+    $config = App\Config\InstallConfig::load(__DIR__ . '/data/config.php');
+    $app = new App\App($config, __DIR__);
+    $response = $app->handle($request);
+    $installed = $config->isInstalled();
+    // Libera il lock di sessione: la prossima richiesta dello stesso visitatore non aspetta il pseudo-cron.
+    $app->closeSession();
+} catch (Throwable $e) {
+    $response = App\Http\ErrorPage::response($e, $path);
+    $installed = false; // dopo un errore niente pseudo-cron
+}
 
 // Il visitatore deve avere la pagina subito: chiudiamo la connessione prima del pseudo-cron.
 $canFinish = function_exists('fastcgi_finish_request');
-if ($config->isInstalled()) {
+if ($installed) {
     ignore_user_abort(true);
     if (!$canFinish) {
         $response = new App\Http\Response($response->status, $response->body, $response->headers + [
@@ -26,11 +43,9 @@ if ($config->isInstalled()) {
         ]);
     }
 }
-// Libera il lock di sessione: la prossima richiesta dello stesso visitatore non aspetta il pseudo-cron.
-$app->closeSession();
 $response->send();
 
-if ($config->isInstalled()) {
+if ($installed && $app !== null) {
     try {
         if ($canFinish) {
             fastcgi_finish_request();

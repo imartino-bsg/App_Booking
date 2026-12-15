@@ -62,6 +62,30 @@ final class DatabaseTest extends DbTestCase
         self::$db->insert('operator_shifts', ['operator_id' => 999, 'weekday' => 1, 'start_time' => '09:00', 'end_time' => '12:00']);
     }
 
+    public function test_connection_failure_does_not_expose_credentials(): void
+    {
+        $user = self::env('TEST_DB_USER', 'booking');
+        // Come su un hosting con le impostazioni di sviluppo: argomenti nello stack trace, stringhe intere.
+        $old = ini_set('zend.exception_ignore_args', '0');
+        $oldLen = ini_set('zend.exception_string_param_max_len', '1000000');
+        try {
+            Database::connect(self::dsn(), $user, 'pw-SEGRETA-9');
+            $this->fail('eccezione attesa');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('[1045]', $e->getMessage(), 'resta il codice utile alla diagnosi');
+            $this->assertStringNotContainsString('pw-SEGRETA-9', $e->getMessage());
+            $this->assertStringNotContainsString("'" . $user . "'@", $e->getMessage());
+            $this->assertNull($e->getPrevious(), "l'eccezione originale (con gli argomenti di PDO) non va incatenata");
+            if (PHP_VERSION_ID >= 80200) { // #[\SensitiveParameter] esiste da PHP 8.2
+                $this->assertStringNotContainsString('pw-SEGRETA-9', $e->getTraceAsString());
+                $this->assertStringNotContainsString("'" . $user . "'", $e->getTraceAsString());
+            }
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $old);
+            ini_set('zend.exception_string_param_max_len', (string) $oldLen);
+        }
+    }
+
     public function test_setup_truncates_fk_linked_tables(): void
     {
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM operators'));
