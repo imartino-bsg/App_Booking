@@ -15,6 +15,10 @@ final class WhatsAppLink
         if ($a->customerPhone === null || $a->customerPhone === '') {
             return null;
         }
+        $phone = PhoneNumber::normalize($a->customerPhone);
+        if ($phone === null) {
+            return null;
+        }
         $services = implode(', ', array_map(static fn ($s) => $s->name, $a->services));
         $text = sprintf(
             "Ciao %s, ti ricordiamo l'appuntamento da %s %s alle %s (%s). A presto!",
@@ -25,6 +29,6 @@ final class WhatsAppLink
             $services
         );
 
-        return 'https://wa.me/' . PhoneNumber::digits($a->customerPhone) . '?text=' . rawurlencode($text);
+        return 'https://wa.me/' . PhoneNumber::digits($phone) . '?text=' . rawurlencode($text);
     }
 }
