@@ -73,4 +73,11 @@ final class PseudoCronTest extends DbTestCase
         $this->assertTrue(flock($h, LOCK_EX | LOCK_NB));
         fclose($h);
     }
+
+    public function test_run_now_records_time_and_makes_pseudo_cron_back_off(): void
+    {
+        $this->assertSame(0, $this->cron->runNow($this->now()));
+        $this->assertSame((string) $this->now()->getTimestamp(), $this->settings->get('cron_last_run'));
+        $this->assertFalse($this->cron->maybeRun($this->now()->modify('+60 seconds')));
+    }
 }

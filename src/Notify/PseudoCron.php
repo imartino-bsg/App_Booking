@@ -27,22 +27,38 @@ final class PseudoCron
         if ($this->isRecent($now)) {
             return false;
         }
+
+        // seconda verifica dentro il lock: un'altra richiesta puo' essere appena finita
+        return $this->locked(false, $now, fn () => !$this->isRecent($now)) !== null;
+    }
+
+    /**
+     * Per il cron vero: attende (lock bloccante) un'esecuzione in corso, poi esegue sempre.
+     * Restituisce quanti promemoria ha elaborato, null se il file di lock non e' utilizzabile.
+     */
+    public function runNow(DateTimeImmutable $now): ?int
+    {
+        return $this->locked(true, $now, static fn () => true);
+    }
+
+    /** @param callable():bool $proceed valutata a lock preso */
+    private function locked(bool $blocking, DateTimeImmutable $now, callable $proceed): ?int
+    {
         $handle = @fopen($this->lockFile, 'c');
         if ($handle === false) {
-            return false;
+            return null;
         }
         try {
-            if (!flock($handle, LOCK_EX | LOCK_NB)) {
-                return false;
+            if (!flock($handle, $blocking ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+                return null;
             }
             try {
-                if ($this->isRecent($now)) { // un'altra richiesta e' appena finita
-                    return false;
+                if (!$proceed()) {
+                    return null;
                 }
                 $this->settings->set('cron_last_run', (string) $now->getTimestamp());
-                $this->scheduler->run($now);
 
-                return true;
+                return $this->scheduler->run($now);
             } finally {
                 flock($handle, LOCK_UN);
             }

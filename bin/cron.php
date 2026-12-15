@@ -19,9 +19,10 @@ if (!$app->config()->isInstalled()) {
 }
 
 try {
-    $now = $app->clock()->now();
-    $sent = $app->reminderScheduler()->run($now);
-    $app->settings()->set('cron_last_run', (string) $now->getTimestamp());
+    $sent = $app->pseudoCron()->runNow($app->clock()->now());
+    if ($sent === null) {
+        throw new RuntimeException('file di lock non utilizzabile');
+    }
 } catch (Throwable $e) {
     fwrite(STDERR, 'Errore cron: ' . $e->getMessage() . "\n");
     exit(1);
