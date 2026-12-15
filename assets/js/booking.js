@@ -117,6 +117,16 @@
         return m === 0 ? h + ' h' : h + ' h ' + m + ' min';
     }
 
+    /* Come BookingController::euro (PHP): "43" o "43,50", migliaia con il punto solo se ci sono decimali. */
+    function euro(cents) {
+        if (cents % 100 === 0) {
+            return String(cents / 100);
+        }
+        var whole = String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        var rest = cents % 100;
+        return whole + ',' + (rest < 10 ? '0' : '') + rest;
+    }
+
     function capableOperators() {
         return catalog.operators.filter(function (op) {
             return state.services.every(function (id) {
@@ -142,13 +152,13 @@
                 var s = serviceById(id);
                 if (s) {
                     minutes += s.durationMinutes;
-                    if (s.priceFrom !== null) {
-                        price += s.priceFrom;
+                    if (s.priceFromCents !== null) {
+                        price += s.priceFromCents;
                         hasPrice = true;
                     }
                 }
             });
-            el.total.textContent = duration(minutes) + (hasPrice ? ' · da ' + price + ' €' : '');
+            el.total.textContent = duration(minutes) + (hasPrice ? ' · da ' + euro(price) + ' €' : '');
         }
 
         el.back.hidden = state.step === 1;
@@ -210,7 +220,7 @@
                 });
                 var text = node('span', 'choice-text');
                 text.appendChild(node('span', 'choice-name', s.name));
-                var meta = duration(s.durationMinutes) + (s.priceFrom !== null ? ' · da ' + s.priceFrom + ' €' : '');
+                var meta = duration(s.durationMinutes) + (s.priceFromCents !== null ? ' · da ' + euro(s.priceFromCents) + ' €' : '');
                 text.appendChild(node('span', 'choice-meta', meta));
                 label.appendChild(input);
                 label.appendChild(text);

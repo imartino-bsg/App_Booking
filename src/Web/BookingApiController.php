@@ -49,6 +49,8 @@ final class BookingApiController
                 'name' => $s->name,
                 'durationMinutes' => $s->durationMinutes,
                 'priceFrom' => $s->priceFromCents === null ? null : (int) round($s->priceFromCents / 100),
+                // Il widget somma i centesimi, così il totale coincide con vetrina e pagina di conferma.
+                'priceFromCents' => $s->priceFromCents,
             ], $services),
             'operators' => array_map(fn (Operator $o): array => [
                 'id' => $o->id,

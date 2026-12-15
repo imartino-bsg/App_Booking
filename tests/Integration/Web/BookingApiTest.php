@@ -62,8 +62,8 @@ final class BookingApiTest extends WebTestCase
         $data = $this->json($this->request('GET', '/api/catalog'));
 
         $this->assertSame([
-            ['id' => $taglio, 'category' => 'Donna', 'name' => 'Taglio donna', 'durationMinutes' => 45, 'priceFrom' => 25],
-            ['id' => $colore, 'category' => 'Donna', 'name' => 'Colore', 'durationMinutes' => 90, 'priceFrom' => 50],
+            ['id' => $taglio, 'category' => 'Donna', 'name' => 'Taglio donna', 'durationMinutes' => 45, 'priceFrom' => 25, 'priceFromCents' => 2500],
+            ['id' => $colore, 'category' => 'Donna', 'name' => 'Colore', 'durationMinutes' => 90, 'priceFrom' => 50, 'priceFromCents' => 5000],
         ], $data['services']);
         $this->assertSame([
             ['id' => $giulia, 'name' => 'Giulia', 'photo' => null, 'serviceIds' => [$taglio, $colore]],
@@ -76,6 +76,15 @@ final class BookingApiTest extends WebTestCase
         self::$db->update('services', ['price_from_cents' => null], ['id' => $this->ids['taglio']]);
         $data = $this->json($this->request('GET', '/api/catalog'));
         $this->assertNull($data['services'][0]['priceFrom']);
+        $this->assertNull($data['services'][0]['priceFromCents']);
+    }
+
+    public function test_catalog_keeps_cents_for_the_widget_total(): void
+    {
+        self::$db->update('services', ['price_from_cents' => 2350], ['id' => $this->ids['taglio']]);
+        $data = $this->json($this->request('GET', '/api/catalog'));
+        $this->assertSame(2350, $data['services'][0]['priceFromCents']);
+        $this->assertSame(24, $data['services'][0]['priceFrom']);
     }
 
     public function test_slots_for_specific_operator(): void
