@@ -14,6 +14,8 @@ final class RequirementsChecker
 {
     public const MIN_PHP = '8.1.0';
     private const EXTENSIONS = ['pdo_mysql', 'openssl', 'mbstring', 'curl', 'fileinfo'];
+    /** Secondi massimi della sonda di mod_rewrite (connessione e risposta). */
+    private const TIMEOUT = 3;
 
     private readonly Closure $extensionLoaded;
 
@@ -71,27 +73,54 @@ final class RequirementsChecker
         return true;
     }
 
-    /** Richiesta GET con timeout breve: true solo se la risposta è 200 con corpo "ok". */
+    /**
+     * Richiesta GET con timeout breve: true solo se la risposta diretta è 200 con corpo "ok".
+     * Solo http/https e nessun reindirizzamento seguito: la sonda non deve poter essere portata altrove.
+     */
     public static function probeUrl(string $url): bool
     {
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 3,
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 5,
-            ]);
-            $body = curl_exec($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            curl_close($ch);
+        return function_exists('curl_init') ? self::probeWithCurl($url) : self::probeWithStream($url);
+    }
 
-            return $status === 200 && is_string($body) && trim($body) === 'ok';
+    public static function probeWithCurl(string $url): bool
+    {
+        if (!self::isHttpUrl($url)) {
+            return false;
         }
-        $body = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 5, 'ignore_errors' => false]]));
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => self::TIMEOUT,
+            CURLOPT_TIMEOUT => self::TIMEOUT,
+        ]);
+        $body = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
 
-        return is_string($body) && trim($body) === 'ok';
+        return $status === 200 && is_string($body) && trim($body) === 'ok';
+    }
+
+    public static function probeWithStream(string $url): bool
+    {
+        if (!self::isHttpUrl($url)) {
+            return false;
+        }
+        $context = stream_context_create(['http' => ['timeout' => self::TIMEOUT, 'follow_location' => 0, 'ignore_errors' => true]]);
+        $body = @file_get_contents($url, false, $context);
+        $headers = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? null);
+        $statusLine = is_array($headers) ? (string) ($headers[0] ?? '') : '';
+
+        return preg_match('#^HTTP/\S+\s+200(\s|$)#', $statusLine) === 1 && is_string($body) && trim($body) === 'ok';
+    }
+
+    private static function isHttpUrl(string $url): bool
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+
+        return $scheme === 'http' || $scheme === 'https';
     }
 
     private function dataDirWritable(): bool
