@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/base.css">
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/admin.css">
 <?php if (isset($branding)): ?>
-    <style>:root{--color-primary:<?= $e($branding->primaryColor()) ?>;--color-accent:<?= $e($branding->accentColor()) ?>;--font-body:<?= $e($branding->fontStack()) ?>}</style>
+    <style><?= $branding->cssVariables() /* sicuro: solo valori validati/costanti */ ?></style>
 <?php endif; ?>
 </head>
 <body class="admin">

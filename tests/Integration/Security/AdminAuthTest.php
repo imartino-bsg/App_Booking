@@ -299,6 +299,9 @@ final class AdminAuthTest extends DbTestCase
         $r = $this->app($this->session)->handle(new Request('GET', '/admin/login'));
         $this->assertStringContainsString('<h1>Salone Rosa</h1>', $r->body);
         $this->assertStringContainsString('--color-primary:#aa1122', $r->body);
+        $this->assertSame(1, preg_match('~<style>(.*?)</style>~s', $r->body, $m));
+        $this->assertStringContainsString('"Segoe UI"', $m[1]);
+        $this->assertStringNotContainsString('&quot;', $m[1]);
         $this->assertStringContainsString('src="/sub/media/logo.png"', $r->body);
     }
 }

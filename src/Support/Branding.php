@@ -47,6 +47,18 @@ final class Branding
         return $logo === '' ? null : $basePath . '/media/' . rawurlencode($logo);
     }
 
+    /**
+     * Blocco `:root{...}` da stampare NON escapato dentro <style> (il contenuto di <style> è testo grezzo,
+     * htmlspecialchars romperebbe le virgolette del font). Sicuro per costruzione: usa solo colori
+     * validati con regex #rrggbb e stack di font costanti della mappa FONTS, mai testo libero.
+     */
+    public function cssVariables(): string
+    {
+        return ':root{--color-primary:' . $this->primaryColor()
+            . ';--color-accent:' . $this->accentColor()
+            . ';--font-body:' . $this->fontStack() . '}';
+    }
+
     private function color(string $key, string $default): string
     {
         $c = (string) $this->config->get($key, '');

@@ -7,8 +7,7 @@ body.admin { background: #f1f5f9; }
 .admin-bar button.link { color: #fff; }
 .admin-main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
 .card { background: #fff; border-radius: 8px; padding: 1.5rem; box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
-.auth-card { max-width: 24rem; margin: 3rem auto; }
-.auth-card { text-align: center; }
+.auth-card { max-width: 24rem; margin: 3rem auto; text-align: center; }
 .auth-card form { text-align: left; }
 .auth-card .logo { max-height: 64px; width: auto; margin-bottom: .5rem; }
 .auth-card .subtitle { margin: -.5rem 0 1rem; color: #6b7280; }

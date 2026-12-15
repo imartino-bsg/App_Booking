@@ -58,4 +58,13 @@ final class BrandingTest extends TestCase
         $this->assertSame('/sub/media/logo.png', $this->make(['logo' => 'logo.png'])->logoUrl('/sub'));
         $this->assertSame('/media/logo.png', $this->make(['logo' => 'logo.png'])->logoUrl(''));
     }
+
+    public function test_css_variables_are_raw_and_validated(): void
+    {
+        $css = $this->make(['color_primary' => '#aa1122', 'color_accent' => 'x;}'])->cssVariables();
+        $this->assertSame(
+            ':root{--color-primary:#aa1122;--color-accent:#d4a373;--font-body:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif}',
+            $css
+        );
+    }
 }
