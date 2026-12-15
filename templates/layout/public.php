@@ -6,6 +6,9 @@
     <title><?= $e($title ?? 'Prenotazioni') ?></title>
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/base.css">
     <link rel="stylesheet" href="<?= $e($basePath ?? '') ?>/assets/css/public.css">
+<?php if (isset($branding)): ?>
+    <style><?= $branding->cssVariables() /* sicuro: solo valori validati/costanti */ ?></style>
+<?php endif; ?>
 </head>
 <body>
 <main>

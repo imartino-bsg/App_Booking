@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace App;
 
+use App\Auth\CurlHttpClient;
+use App\Auth\CustomerAuth;
+use App\Auth\FakeGoogleOAuth;
+use App\Auth\GoogleOAuth;
+use App\Auth\GoogleOAuthProvider;
+use App\Auth\HttpClient;
 use App\Booking\AppointmentRepository;
+use App\Customers\CustomerRepository;
 use App\Config\InstallConfig;
 use App\Config\Settings;
 use App\Db\Database;
@@ -26,6 +33,7 @@ use App\Security\Role;
 use App\Security\Session;
 use App\Support\Branding;
 use App\Web\AdminAuthController;
+use App\Web\GoogleAuthController;
 use RuntimeException;
 
 final class App
@@ -166,6 +174,39 @@ final class App
         return null;
     }
 
+    public function customers(): CustomerRepository
+    {
+        return $this->service('customers', fn () => new CustomerRepository($this->db()));
+    }
+
+    public function customerAuth(): CustomerAuth
+    {
+        return $this->service('customerAuth', fn () => new CustomerAuth($this->session(), $this->customers()));
+    }
+
+    public function httpClient(): HttpClient
+    {
+        return $this->service('httpClient', fn () => new CurlHttpClient());
+    }
+
+    /** Il provider finto esiste solo in sviluppo e solo se google.fake è true: in produzione la config viene ignorata. */
+    public function googleOAuth(): GoogleOAuthProvider
+    {
+        return $this->service('googleOAuth', function () {
+            $redirectUri = rtrim((string) $this->config->get('app.base_url', ''), '/') . '/auth/google/callback';
+            if ($this->config->isDev() && $this->config->get('google.fake') === true) {
+                return new FakeGoogleOAuth($redirectUri);
+            }
+
+            return new GoogleOAuth(
+                $this->httpClient(),
+                (string) $this->config->get('google.client_id', ''),
+                (string) $this->config->get('google.client_secret', ''),
+                $redirectUri,
+            );
+        });
+    }
+
     public function notifier(): NotificationService
     {
         return $this->service('notifier', fn () => new NotificationService(
@@ -234,5 +275,19 @@ final class App
         $this->router->add('POST', '/admin/password-reset', fn (Request $r) => $auth()->resetRequest($r));
         $this->router->add('GET', '/admin/reset', fn (Request $r) => $auth()->resetForm($r));
         $this->router->add('POST', '/admin/reset', fn (Request $r) => $auth()->resetSubmit($r));
+
+        $google = fn (): GoogleAuthController => $this->service('googleAuthController', fn () => new GoogleAuthController(
+            $this->googleOAuth(),
+            $this->customerAuth(),
+            $this->customers(),
+            $this->session(),
+            $this->csrf(),
+            $this->view,
+            $this->branding(),
+            $this->basePath,
+        ));
+        $this->router->add('GET', '/auth/google', fn (Request $r) => $google()->start($r));
+        $this->router->add('GET', '/auth/google/callback', fn (Request $r) => $google()->callback($r));
+        $this->router->add('POST', '/auth/logout', fn (Request $r) => $google()->logout($r));
     }
 }
