@@ -85,6 +85,8 @@ final class GoogleAuthController
             return Response::redirect($this->basePath . $return);
         }
 
+        // Una sola identità per sessione: chi era già collegato con un altro account esce prima.
+        $this->auth->logout();
         $this->session->set('pending_google', [
             'sub' => $identity->sub,
             'email' => $identity->email,

@@ -10,7 +10,11 @@ use App\Auth\FakeGoogleOAuth;
 use App\Auth\GoogleOAuth;
 use App\Auth\GoogleOAuthProvider;
 use App\Auth\HttpClient;
+use App\Availability\AvailabilityCalculator;
 use App\Booking\AppointmentRepository;
+use App\Booking\BookingService;
+use App\Catalog\OperatorRepository;
+use App\Catalog\ServiceRepository;
 use App\Customers\CustomerRepository;
 use App\Config\InstallConfig;
 use App\Config\Settings;
@@ -27,12 +31,17 @@ use App\Notify\NotificationService;
 use App\Notify\PseudoCron;
 use App\Notify\ReminderScheduler;
 use App\Notify\SmtpMailer;
+use App\Schedule\DayContextLoader;
+use App\Schedule\ScheduleRepository;
 use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Role;
 use App\Security\Session;
 use App\Support\Branding;
 use App\Web\AdminAuthController;
+use App\Web\BookingApiController;
+use App\Web\BookingController;
+use App\Web\CatalogSelection;
 use App\Web\GoogleAuthController;
 use RuntimeException;
 
@@ -124,8 +133,20 @@ final class App
     /** Sostituisce la sessione (test, con Session::forTesting()). */
     public function useSession(Session $s): void
     {
-        unset($this->services['csrf'], $this->services['adminAuth']);
+        unset($this->services['csrf'], $this->services['adminAuth'], $this->services['customerAuth']);
         $this->services['session'] = $s;
+    }
+
+    /** Sostituisce l'orologio (test, con FixedClock); da chiamare prima di usare i servizi che lo leggono. */
+    public function useClock(Clock $c): void
+    {
+        $this->services['clock'] = $c;
+    }
+
+    /** Sostituisce il mailer (test, con un mailer in memoria); da chiamare prima di usare notifiche e reset. */
+    public function useMailer(Mailer $m): void
+    {
+        $this->services['mailer'] = $m;
     }
 
     /** Rilascia il lock di sessione prima dell'invio della risposta; no-op se non è mai stata usata. */
@@ -216,6 +237,43 @@ final class App
         ));
     }
 
+    public function bookingService(): BookingService
+    {
+        return $this->service('bookingService', function () {
+            return new BookingService(
+                $this->db(),
+                $this->services(),
+                $this->operators(),
+                $this->dayContextLoader(),
+                $this->appointments(),
+                $this->customers(),
+                new AvailabilityCalculator(),
+                $this->settings(),
+                $this->notifier(),
+            );
+        });
+    }
+
+    public function services(): ServiceRepository
+    {
+        return $this->service('services', fn () => new ServiceRepository($this->db()));
+    }
+
+    public function operators(): OperatorRepository
+    {
+        return $this->service('operators', fn () => new OperatorRepository($this->db()));
+    }
+
+    public function dayContextLoader(): DayContextLoader
+    {
+        return $this->service('dayContextLoader', fn () => new DayContextLoader(
+            $this->operators(),
+            new ScheduleRepository($this->db()),
+            $this->appointments(),
+            (string) $this->config->get('app.timezone', 'Europe/Rome'),
+        ));
+    }
+
     public function reminderScheduler(): ReminderScheduler
     {
         return $this->service('reminderScheduler', fn () => new ReminderScheduler(
@@ -289,5 +347,45 @@ final class App
         $this->router->add('GET', '/auth/google', fn (Request $r) => $google()->start($r));
         $this->router->add('GET', '/auth/google/callback', fn (Request $r) => $google()->callback($r));
         $this->router->add('POST', '/auth/logout', fn (Request $r) => $google()->logout($r));
+
+        $selection = fn (): CatalogSelection => $this->service('catalogSelection', fn () => new CatalogSelection($this->services(), $this->operators()));
+        $api = fn (): BookingApiController => $this->service('bookingApiController', fn () => new BookingApiController(
+            $this->services(),
+            $this->operators(),
+            $selection(),
+            $this->dayContextLoader(),
+            new AvailabilityCalculator(),
+            $this->settings(),
+            $this->clock(),
+            $this->basePath,
+        ));
+        $this->router->add('GET', '/api/catalog', fn (Request $r) => $api()->catalog($r));
+        $this->router->add('GET', '/api/days', fn (Request $r) => $api()->days($r));
+        $this->router->add('GET', '/api/slots', fn (Request $r) => $api()->slots($r));
+
+        $booking = fn (): BookingController => $this->service('bookingController', fn () => new BookingController(
+            $selection(),
+            $this->services(),
+            $this->operators(),
+            $this->appointments(),
+            $this->bookingService(),
+            $this->customerAuth(),
+            $this->customers(),
+            $this->session(),
+            $this->csrf(),
+            $this->view,
+            $this->branding(),
+            $this->settings(),
+            $this->clock(),
+            $this->basePath,
+            fn () => $this->closeSession(),
+        ));
+        $this->router->add('GET', '/prenota', fn (Request $r) => $booking()->page($r));
+        $this->router->add('POST', '/prenota/seleziona', fn (Request $r) => $booking()->select($r));
+        $this->router->add('GET', '/prenota/telefono', fn (Request $r) => $booking()->phoneForm($r));
+        $this->router->add('POST', '/prenota/telefono', fn (Request $r) => $booking()->phone($r));
+        $this->router->add('GET', '/prenota/conferma', fn (Request $r) => $booking()->confirmForm($r));
+        $this->router->add('POST', '/prenota/conferma', fn (Request $r) => $booking()->confirm($r));
+        $this->router->add('GET', '/prenota/fatto/{id}', fn (Request $r) => $booking()->done($r));
     }
 }

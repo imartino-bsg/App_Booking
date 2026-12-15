@@ -10,8 +10,13 @@
     <style><?= $branding->cssVariables() /* sicuro: solo valori validati/costanti */ ?></style>
 <?php endif; ?>
 </head>
-<body>
-<main>
+<body class="public">
+<?php if (isset($branding)): ?>
+<header class="site-header">
+    <a href="<?= $e($basePath ?? '') ?>/"><?= $e($branding->salonName()) ?></a>
+</header>
+<?php endif; ?>
+<main class="public-main">
 <?= $content ?? '' ?>
 </main>
 </body>
