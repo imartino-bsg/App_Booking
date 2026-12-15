@@ -256,6 +256,22 @@ final class AdminAuthTest extends DbTestCase
         $this->assertNotNull($app->adminAuth()->current());
     }
 
+    public function test_overlong_email_is_a_failed_login_without_touching_login_attempts(): void
+    {
+        $long = str_repeat('a', 186) . '@x.it'; // un carattere oltre la colonna VARCHAR(190)
+        $this->assertSame(191, mb_strlen($long));
+
+        $this->assertNull($this->auth->attempt($long, 'qualunque', '1.2.3.4'));
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+
+        $app = $this->app($this->session);
+        $token = $app->csrf()->token();
+        $r = $app->handle(new Request('POST', '/admin/login', [], ['_csrf' => $token, 'email' => $long, 'password' => 'no']));
+        $this->assertSame(401, $r->status);
+        $this->assertStringContainsString('Email o password non corretti.', $r->body);
+        $this->assertNull($app->adminAuth()->current());
+    }
+
     public function test_lockout_message_over_http(): void
     {
         $app = $this->app($this->session);

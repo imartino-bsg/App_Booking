@@ -19,6 +19,10 @@ final class AdminAuth
     private const WINDOW_MINUTES = 15;
     private const RESET_MINUTES = 60;
     private const SESSION_KEY = 'admin_user_id';
+    /** Lunghezza della colonna email di admin_users e login_attempts. */
+    private const MAX_EMAIL_LENGTH = 190;
+    /** Hash fittizio verificato quando l'utenza non esiste, per non rivelare con i tempi quali email esistono. */
+    private const DUMMY_HASH = '$2y$10$8vqihNq//ha5to.9V7xeh.kxbtuqpHQExSVGmCvo0cgV6U6ywK3oy';
 
     public function __construct(
         private readonly Database $db,
@@ -34,6 +38,11 @@ final class AdminAuth
     public function attempt(string $email, string $password, string $ip): ?AdminUser
     {
         $email = self::normalize($email);
+        if (mb_strlen($email) > self::MAX_EMAIL_LENGTH) {
+            // Nessuna utenza può avere un'email così lunga: tentativo fallito, senza interrogare login_attempts.
+            password_verify($password, self::DUMMY_HASH);
+            return null;
+        }
         $now = $this->clock->now();
         $since = $now->modify('-' . self::WINDOW_MINUTES . ' minutes');
 
@@ -47,7 +56,7 @@ final class AdminAuth
 
         $row = $this->db->one('SELECT id, email, password_hash, role FROM admin_users WHERE email = ?', [$email]);
         // Verifica sempre un hash, per non rivelare con i tempi quali email esistono.
-        $hash = $row['password_hash'] ?? '$2y$10$8vqihNq//ha5to.9V7xeh.kxbtuqpHQExSVGmCvo0cgV6U6ywK3oy';
+        $hash = $row['password_hash'] ?? self::DUMMY_HASH;
         $ok = password_verify($password, (string) $hash) && $row !== null;
 
         if (!$ok) {
