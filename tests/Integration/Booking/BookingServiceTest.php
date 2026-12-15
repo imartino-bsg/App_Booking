@@ -383,4 +383,52 @@ final class BookingServiceTest extends DbTestCase
         $due = $this->appointments->dueForReminder($this->dt('2026-12-16 09:30'), $this->dt('2026-12-16 10:30'));
         $this->assertSame([$a->id], array_map(fn ($p) => $p->id, $due));
     }
+
+    public function test_salon_update_with_empty_contacts_keeps_customer_link_and_email(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        $m = new ManualAppointment($this->giulia, [$this->taglio], $this->dt('2026-12-16 11:00'), null, 'Anna Bianchi', null, null, true, null);
+        $u = $this->svc->updateBySalon($a->id, $m, false);
+        $this->assertSame($this->cliente->id, $u->customerId);
+        $this->assertSame('anna@example.com', $u->customerEmail);
+        $this->assertSame('+393331234567', $u->customerPhone);
+        $up = $this->appointments->upcomingForCustomer($this->cliente->id, $this->now);
+        $this->assertSame([$a->id], array_map(fn ($p) => $p->id, $up));
+        $this->assertSame([Kind::ChangedBySalon], $this->spy->kinds());
+        $this->assertSame('anna@example.com', $this->spy->calls[0][1]->customerEmail);
+    }
+
+    public function test_salon_update_uses_new_contacts_when_given(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $m = new ManualAppointment($this->giulia, [$this->taglio], $this->dt('2026-12-16 10:00'), null, 'Anna B.', '3339998888', 'nuova@example.com', false, null);
+        $u = $this->svc->updateBySalon($a->id, $m, false);
+        $this->assertSame($this->cliente->id, $u->customerId);
+        $this->assertSame('+393339998888', $u->customerPhone);
+        $this->assertSame('nuova@example.com', $u->customerEmail);
+        $this->assertSame('Anna B.', $u->customerName);
+        $this->assertFalse($u->sendEmails);
+    }
+
+    public function test_salon_move_keeps_historical_snapshot_and_duration(): void
+    {
+        $a = $this->online([$this->taglio, $this->piega], $this->giulia, '2026-12-16 10:00');
+        self::$db->update('services', ['name' => 'Taglio rinominato', 'duration_min' => 90, 'price_from_cents' => 9900], ['id' => $this->taglio]);
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 14:00', [$this->piega, $this->taglio], null, 'Anna Bianchi'), false);
+        $this->assertSame('15:15', $u->end->format('H:i'));
+        $this->assertSame(['Taglio donna', 'Piega'], array_map(fn ($s) => $s->name, $u->services));
+        $this->assertSame(2500, $u->services[0]->priceFromCents);
+    }
+
+    public function test_salon_update_with_changed_services_or_override_resnapshots(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        self::$db->update('services', ['name' => 'Taglio rinominato', 'duration_min' => 60], ['id' => $this->taglio]);
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', [$this->taglio, $this->piega]), false);
+        $this->assertSame(['Taglio rinominato', 'Piega'], array_map(fn ($s) => $s->name, $u->services));
+        $this->assertSame('11:30', $u->end->format('H:i'));
+        $o = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', [$this->taglio, $this->piega], 20), false);
+        $this->assertSame('10:20', $o->end->format('H:i'));
+    }
 }

@@ -113,7 +113,7 @@ final class BookingService
             $customer = $this->customers->findOrCreateManual($m->customerName, $prepared['phone'], $this->emailOrNull($m));
 
             $id = $this->appointments->insert(
-                $this->manualRow($m, $range, $customer, $prepared['phone']) + [
+                $this->manualRow($m, $range, $customer?->id, $m->customerName, $prepared['phone'], $this->emailOrNull($m)) + [
                     'source' => 'manual',
                     'status' => 'confirmed',
                     'created_at' => (new DateTimeImmutable('now', $m->start->getTimezone()))->format(self::FORMAT),
@@ -132,11 +132,31 @@ final class BookingService
 
         $appointment = $this->db->transaction(function () use ($id, $m, $force, $prepared): Appointment {
             $this->lockOperators([$m->operatorId]);
-            $this->requireConfirmed($id);
-            $range = $this->assertNoConflict($m, $id, $force, $prepared['minutes']);
-            $customer = $this->customers->findOrCreateManual($m->customerName, $prepared['phone'], $this->emailOrNull($m));
+            $existing = $this->requireConfirmed($id);
 
-            $this->appointments->update($id, $this->manualRow($m, $range, $customer, $prepared['phone']), $prepared['rows']);
+            // Stessi servizi e nessuna durata forzata: lo storico (nomi, prezzi, durata) resta intatto.
+            $currentIds = array_map(static fn (AppointmentService $s) => $s->serviceId, $existing->services);
+            $requestedIds = $this->cleanServiceIds($m->serviceIds);
+            sort($currentIds);
+            sort($requestedIds);
+            $keepSnapshot = $m->durationOverride === null && $currentIds === $requestedIds;
+            $minutes = $keepSnapshot
+                ? intdiv($existing->end->getTimestamp() - $existing->start->getTimestamp(), 60)
+                : $prepared['minutes'];
+
+            $range = $this->assertNoConflict($m, $id, $force, $minutes);
+
+            $name = trim($m->customerName) !== '' ? $m->customerName : $existing->customerName;
+            $phone = $prepared['phone'] ?? $existing->customerPhone;
+            $email = $this->emailOrNull($m) ?? $existing->customerEmail;
+            $customerId = $existing->customerId
+                ?? $this->customers->findOrCreateManual($name, $phone, $email)?->id;
+
+            $this->appointments->update(
+                $id,
+                $this->manualRow($m, $range, $customerId, $name, $phone, $email),
+                $keepSnapshot ? null : $prepared['rows']
+            );
 
             return $this->appointments->findById($id);
         });
@@ -236,14 +256,14 @@ final class BookingService
     }
 
     /** @return array<string, mixed> */
-    private function manualRow(ManualAppointment $m, TimeRange $range, ?Customer $customer, ?string $phone): array
+    private function manualRow(ManualAppointment $m, TimeRange $range, ?int $customerId, string $name, ?string $phone, ?string $email): array
     {
         return [
             'operator_id' => $m->operatorId,
-            'customer_id' => $customer?->id,
-            'customer_name' => $m->customerName,
+            'customer_id' => $customerId,
+            'customer_name' => $name,
             'customer_phone' => $phone,
-            'customer_email' => $this->emailOrNull($m),
+            'customer_email' => $email,
             'start_at' => $range->start->format(self::FORMAT),
             'end_at' => $range->end->format(self::FORMAT),
             'send_emails' => $m->sendEmails ? 1 : 0,
