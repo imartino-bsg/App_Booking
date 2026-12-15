@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Customers;
+
+use App\Auth\GoogleIdentity;
+use App\Db\Database;
+use DateTimeImmutable;
+
+/** I metodi che scrivono più righe non aprono transazioni: se serve, le apre il chiamante. */
+final class CustomerRepository
+{
+    private const FORMAT = 'Y-m-d H:i:s';
+
+    public function __construct(private Database $db)
+    {
+    }
+
+    public function findById(int $id): ?Customer
+    {
+        return $this->fetch('id = ?', [$id]);
+    }
+
+    public function findByGoogleSub(string $sub): ?Customer
+    {
+        return $this->fetch('google_sub = ?', [$sub]);
+    }
+
+    public function findByPhone(string $normalized): ?Customer
+    {
+        return $this->fetch('phone = ?', [$normalized]);
+    }
+
+    /**
+     * Nome che contiene $q, oppure telefono che contiene le cifre di $q (se sono almeno 3).
+     * @return list<Customer>
+     */
+    public function search(string $q, int $limit = 10): array
+    {
+        $q = trim($q);
+        if ($q === '') {
+            return [];
+        }
+        $where = 'name LIKE ?';
+        $params = [self::like($q)];
+        $digits = preg_replace('/\D/', '', $q);
+        if (strlen($digits) >= 3) {
+            $where .= ' OR phone LIKE ?';
+            $params[] = self::like($digits);
+        }
+        $rows = $this->db->all(
+            'SELECT * FROM customers WHERE ' . $where . ' ORDER BY name, id LIMIT ' . max(1, $limit),
+            $params
+        );
+        return array_map([$this, 'hydrate'], $rows);
+    }
+
+    public function create(Customer $c): int
+    {
+        return $this->db->insert('customers', [
+            'name' => $c->name,
+            'email' => $c->email,
+            'phone' => $c->phone,
+            'google_sub' => $c->googleSub,
+            'privacy_consent_at' => $c->privacyConsentAt?->format(self::FORMAT),
+            'created_at' => (new DateTimeImmutable())->format(self::FORMAT),
+        ]);
+    }
+
+    public function registerGoogleCustomer(GoogleIdentity $g, string $normalizedPhone, DateTimeImmutable $consentAt): Customer
+    {
+        $consent = $consentAt->format(self::FORMAT);
+
+        $existing = $this->findByGoogleSub($g->sub);
+        if ($existing !== null) {
+            $this->db->update('customers', ['phone' => $normalizedPhone, 'privacy_consent_at' => $consent], ['id' => $existing->id]);
+            return $this->findById($existing->id);
+        }
+
+        $byPhone = $this->findByPhone($normalizedPhone);
+        if ($byPhone !== null && $byPhone->googleSub === null) {
+            $this->db->update('customers', [
+                'google_sub' => $g->sub,
+                'email' => $g->email,
+                'privacy_consent_at' => $consent,
+            ], ['id' => $byPhone->id]);
+            return $this->findById($byPhone->id);
+        }
+
+        $id = $this->db->insert('customers', [
+            'name' => $g->name,
+            'email' => $g->email,
+            'phone' => $normalizedPhone,
+            'google_sub' => $g->sub,
+            'privacy_consent_at' => $consent,
+            'created_at' => $consent,
+        ]);
+        return $this->findById($id);
+    }
+
+    /** Senza telefono né email non c'è nulla da archiviare: restituisce null. */
+    public function findOrCreateManual(string $name, ?string $normalizedPhone, ?string $email): ?Customer
+    {
+        if ($normalizedPhone === null && $email === null) {
+            return null;
+        }
+        if ($normalizedPhone !== null) {
+            $existing = $this->findByPhone($normalizedPhone);
+            if ($existing !== null) {
+                return $existing;
+            }
+        }
+        $id = $this->create(new Customer(null, $name, $email, $normalizedPhone, null, null));
+        return $this->findById($id);
+    }
+
+    private static function like(string $text): string
+    {
+        return '%' . addcslashes($text, '\\%_') . '%';
+    }
+
+    private function fetch(string $where, array $params): ?Customer
+    {
+        $row = $this->db->one('SELECT * FROM customers WHERE ' . $where . ' ORDER BY id LIMIT 1', $params);
+        return $row === null ? null : $this->hydrate($row);
+    }
+
+    /** @param array<string, mixed> $row */
+    private function hydrate(array $row): Customer
+    {
+        return new Customer(
+            (int) $row['id'],
+            $row['name'],
+            $row['email'],
+            $row['phone'],
+            $row['google_sub'],
+            $row['privacy_consent_at'] === null ? null : new DateTimeImmutable($row['privacy_consent_at']),
+        );
+    }
+}
