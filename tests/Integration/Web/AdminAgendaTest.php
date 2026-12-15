@@ -185,6 +185,7 @@ final class AdminAgendaTest extends WebTestCase
 
         $this->assertSame([[
             'id' => $blockId, 'operatorId' => $this->ids['marco'], 'start' => '15:00', 'end' => '16:30', 'reason' => 'Dentista',
+            'multiDay' => false, 'from' => self::DAY . ' 15:00', 'to' => self::DAY . ' 16:30',
         ]], $day['blocks']);
     }
 
@@ -407,5 +408,48 @@ final class AdminAgendaTest extends WebTestCase
             $this->assertNotEmpty($this->json($this->api('POST', '/admin/api/blocks', $body), 422)['errors'], json_encode($bad));
         }
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM closures'));
+    }
+
+    private function addClosure(string $start, string $end, string $reason = 'Ferie di Natale'): int
+    {
+        $tz = new \DateTimeZone('Europe/Rome');
+
+        return $this->app()->schedule()->addClosure(new \App\Schedule\Closure(
+            null, null, new \DateTimeImmutable($start, $tz), new \DateTimeImmutable($end, $tz), $reason
+        ));
+    }
+
+    public function test_day_flags_multi_day_closure_with_full_dates(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $holiday = $this->addClosure('2026-12-24 00:00', '2027-01-07 00:00');
+        $fullDay = $this->addClosure('2026-12-23 00:00', '2026-12-24 00:00', 'Inventario');
+
+        $blocks = $this->day('2026-12-29')['blocks'];
+        $this->assertSame([[
+            'id' => $holiday, 'operatorId' => null, 'start' => '00:00', 'end' => '24:00', 'reason' => 'Ferie di Natale',
+            'multiDay' => true, 'from' => '2026-12-24 00:00', 'to' => '2027-01-07 00:00',
+        ]], $blocks, 'giorno in mezzo: ritagliato sul giorno ma segnalato su più giorni');
+
+        $first = $this->day('2026-12-24')['blocks'][0];
+        $this->assertSame(['00:00', '24:00', true], [$first['start'], $first['end'], $first['multiDay']]);
+
+        $single = $this->day('2026-12-23')['blocks'][0];
+        $this->assertSame($fullDay, $single['id']);
+        $this->assertFalse($single['multiDay'], 'una giornata intera fino alla mezzanotte non è su più giorni');
+    }
+
+    public function test_delete_multi_day_closure_is_refused(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $holiday = $this->addClosure('2026-12-24 00:00', '2027-01-07 00:00');
+        $fullDay = $this->addClosure('2026-12-23 00:00', '2026-12-24 00:00', 'Inventario');
+
+        $r = $this->json($this->api('DELETE', '/admin/api/blocks/' . $holiday), 409);
+        $this->assertSame('Chiusura su più giorni: si modifica dalle impostazioni.', $r['error']);
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM closures WHERE id = ?', [$holiday]), 'la chiusura resta');
+
+        $this->assertSame(204, $this->api('DELETE', '/admin/api/blocks/' . $fullDay)->status);
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM closures WHERE id = ?', [$fullDay]));
     }
 }

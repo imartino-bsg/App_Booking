@@ -7,6 +7,7 @@ namespace App\Schedule;
 use App\Catalog\WeeklyRange;
 use App\Db\Database;
 use DateTimeImmutable;
+use DateTimeZone;
 
 /** saveOpeningHours esegue più istruzioni senza transazione: se serve, la apre il chiamante. */
 final class ScheduleRepository
@@ -56,6 +57,23 @@ final class ScheduleRepository
             'SELECT * FROM closures WHERE start_at < ? AND end_at > ? ORDER BY start_at, id',
             [$to->format(self::FORMAT), $from->format(self::FORMAT)]
         ));
+    }
+
+    /** Chiusura per id, con le date nel fuso indicato. */
+    public function findClosure(int $id, DateTimeZone $tz): ?Closure
+    {
+        $r = $this->db->one('SELECT * FROM closures WHERE id = ?', [$id]);
+        if ($r === null) {
+            return null;
+        }
+
+        return new Closure(
+            (int) $r['id'],
+            $r['operator_id'] === null ? null : (int) $r['operator_id'],
+            new DateTimeImmutable($r['start_at'], $tz),
+            new DateTimeImmutable($r['end_at'], $tz),
+            $r['reason'] === null ? null : (string) $r['reason'],
+        );
     }
 
     public function addClosure(Closure $c): int

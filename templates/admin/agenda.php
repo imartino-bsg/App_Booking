@@ -85,7 +85,8 @@
         <label>Chi
             <select name="operatorId" id="b-operator"></select>
         </label>
-        <div class="row">
+        <p class="notice" id="b-note" role="status" hidden></p>
+        <div class="row" id="b-times">
             <label>Data
                 <input type="date" name="date" id="b-date" required>
             </label>

@@ -62,6 +62,13 @@
         return d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
     }
 
+    /** "2026-12-24 09:30" → "24/12/2026 09:30". */
+    function fullDate(ymdhm) {
+        var p = String(ymdhm).split(' ');
+        var d = p[0].split('-');
+        return d[2] + '/' + d[1] + '/' + d[0] + ' ' + p[1];
+    }
+
     function show(node, text) {
         node.textContent = text || '';
         node.hidden = !text;
@@ -97,6 +104,9 @@
     function problem(res) {
         if (res.status === 403) {
             return 'Sessione scaduta: ricarica la pagina.';
+        }
+        if (res.status === 409 && res.data && res.data.error) {
+            return res.data.error;
         }
         if (res.status === 404) {
             return 'Non trovato: forse è già stato modificato. Ricarica l\'agenda.';
@@ -563,7 +573,9 @@
         end: document.getElementById('b-end'),
         reason: document.getElementById('b-reason'),
         save: document.getElementById('b-save'),
-        remove: document.getElementById('b-delete')
+        remove: document.getElementById('b-delete'),
+        times: document.getElementById('b-times'),
+        note: document.getElementById('b-note')
     };
     var blockOpen = null; // blocco esistente mostrato, null = nuovo
 
@@ -571,7 +583,13 @@
         blockOpen = b;
         show(bf.error, '');
         fillOperators(bf.operator, true);
-        bf.title.textContent = b ? 'Fascia bloccata' : 'Blocca fascia';
+        var multi = !!(b && b.multiDay);
+        // Chiusura su più giorni (ferie): solo consultazione, toglierla qui riaprirebbe tutto il periodo.
+        bf.title.textContent = multi
+            ? 'Chiusura dal ' + fullDate(b.from) + ' al ' + fullDate(b.to)
+            : (b ? 'Fascia bloccata' : 'Blocca fascia');
+        bf.times.hidden = multi;
+        show(bf.note, multi ? 'Si modifica da Impostazioni › Chiusure.' : '');
         bf.operator.value = b && b.operatorId !== null ? String(b.operatorId) : '';
         bf.date.value = state.date;
         bf.start.value = b ? b.start : '';
@@ -581,7 +599,7 @@
             input.disabled = !!b;
         });
         bf.save.hidden = !!b;
-        bf.remove.hidden = !b;
+        bf.remove.hidden = !b || multi;
         openDialog(blockDialog);
     }
 

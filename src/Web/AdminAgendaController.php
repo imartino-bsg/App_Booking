@@ -233,8 +233,13 @@ final class AdminAgendaController
             return $denied;
         }
         $id = self::id($r);
-        if ($id !== null) {
-            $this->schedule->deleteClosure($id);
+        $block = $id === null ? null : $this->schedule->findClosure($id, $this->tz());
+        if ($block !== null && self::multiDay($block)) {
+            // Una chiusura su più giorni (ferie) non si toglie dall'agenda di un giorno: riaprirebbe tutto il periodo.
+            return Response::json(['error' => 'Chiusura su più giorni: si modifica dalle impostazioni.'], 409);
+        }
+        if ($block !== null) {
+            $this->schedule->deleteClosure($block->id);
         }
 
         return new Response(204);
@@ -308,7 +313,7 @@ final class AdminAgendaController
         ];
     }
 
-    /** Blocco ritagliato sulla giornata; "24:00" se continua oltre la mezzanotte. */
+    /** Blocco ritagliato sulla giornata ("24:00" se continua oltre la mezzanotte), con le date complete in from/to. */
     private function blockJson(Block $b, DateTimeImmutable $dayStart, DateTimeImmutable $dayEnd): array
     {
         return [
@@ -317,7 +322,16 @@ final class AdminAgendaController
             'start' => max($b->start, $dayStart)->format('H:i'),
             'end' => $b->end >= $dayEnd ? '24:00' : $b->end->format('H:i'),
             'reason' => $b->reason,
+            'multiDay' => self::multiDay($b),
+            'from' => $b->start->format('Y-m-d H:i'),
+            'to' => $b->end->format('Y-m-d H:i'),
         ];
+    }
+
+    /** Vero se la chiusura non sta dentro un solo giorno (una giornata intera fino alla mezzanotte conta come un giorno). */
+    private static function multiDay(Block $b): bool
+    {
+        return $b->start->format('Y-m-d') !== $b->end->modify('-1 second')->format('Y-m-d');
     }
 
     /**
