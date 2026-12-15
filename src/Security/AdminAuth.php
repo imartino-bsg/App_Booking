@@ -8,6 +8,7 @@ use App\Clock;
 use App\Config\InstallConfig;
 use App\Db\Database;
 use App\Notify\Mailer;
+use App\Support\Branding;
 use App\View;
 use InvalidArgumentException;
 
@@ -108,11 +109,10 @@ final class AdminAuth
             'reset_expires_at' => self::fmt($now->modify('+' . self::RESET_MINUTES . ' minutes')),
         ], ['id' => (int) $row['id']]);
 
-        $salon = (string) $this->config->get('branding.salon_name', 'Salone');
-        $color = (string) $this->config->get('branding.color_primary', '');
+        $branding = new Branding($this->config);
         $data = [
-            'salonName' => $salon,
-            'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#1f2937',
+            'salonName' => $branding->salonName(),
+            'color' => $branding->primaryColor(),
             'resetUrl' => rtrim((string) $this->config->get('app.base_url', ''), '/') . '/admin/reset?token=' . $token,
         ];
         $subject = 'Reimposta la password';

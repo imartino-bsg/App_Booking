@@ -24,6 +24,7 @@ use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Role;
 use App\Security\Session;
+use App\Support\Branding;
 use App\Web\AdminAuthController;
 use RuntimeException;
 
@@ -94,6 +95,11 @@ final class App
     public function appointments(): AppointmentRepository
     {
         return $this->service('appointments', fn () => new AppointmentRepository($this->db()));
+    }
+
+    public function branding(): Branding
+    {
+        return $this->service('branding', fn () => new Branding($this->config));
     }
 
     public function mailer(): Mailer
@@ -218,6 +224,7 @@ final class App
             $this->csrf(),
             $this->session(),
             $this->view,
+            $this->branding(),
             $this->basePath,
         ));
         $this->router->add('GET', '/admin/login', fn (Request $r) => $auth()->loginForm($r));

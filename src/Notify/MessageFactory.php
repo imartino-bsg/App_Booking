@@ -8,6 +8,7 @@ use App\Booking\Appointment;
 use App\Clock;
 use App\Config\InstallConfig;
 use App\Config\Settings;
+use App\Support\Branding;
 use App\Support\ItalianDate;
 use App\SystemClock;
 use App\View;
@@ -15,6 +16,8 @@ use App\View;
 final class MessageFactory
 {
     private readonly Clock $clock;
+
+    private readonly Branding $branding;
 
     public function __construct(
         private readonly View $view,
@@ -24,6 +27,7 @@ final class MessageFactory
         ?Clock $clock = null,
     ) {
         $this->clock = $clock ?? new SystemClock($this->timezone());
+        $this->branding = new Branding($config);
     }
 
     public function forCustomer(Kind $k, Appointment $a): ?Message
@@ -121,14 +125,12 @@ final class MessageFactory
 
     private function salonName(): string
     {
-        return (string) $this->config->get('branding.salon_name', 'Salone');
+        return $this->branding->salonName();
     }
 
     private function color(): string
     {
-        $c = (string) $this->config->get('branding.color_primary', '');
-
-        return preg_match('/^#[0-9a-fA-F]{6}$/', $c) === 1 ? $c : '#1f2937';
+        return $this->branding->primaryColor();
     }
 
     private function timezone(): string

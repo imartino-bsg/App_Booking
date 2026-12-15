@@ -1,5 +1,7 @@
 <section class="card auth-card">
-    <h1>Area riservata</h1>
+    <?php if (!empty($logoUrl)): ?><img class="logo" src="<?= $e($logoUrl) ?>" alt="" height="64"><?php endif; ?>
+    <h1><?= $e($salonName) ?></h1>
+    <p class="subtitle">Area riservata</p>
     <?php if (!empty($notice)): ?><p class="notice" role="status"><?= $e($notice) ?></p><?php endif; ?>
     <?php if (!empty($error)): ?><p class="error" role="alert"><?= $e($error) ?></p><?php endif; ?>
     <form method="post" action="<?= $e($basePath) ?>/admin/login">

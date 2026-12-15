@@ -10,6 +10,7 @@ use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Session;
 use App\Security\TooManyAttempts;
+use App\Support\Branding;
 use App\View;
 use InvalidArgumentException;
 use Throwable;
@@ -21,6 +22,7 @@ final class AdminAuthController
         private readonly Csrf $csrf,
         private readonly Session $session,
         private readonly View $view,
+        private readonly Branding $branding,
         private readonly string $basePath,
     ) {
     }
@@ -136,12 +138,17 @@ final class AdminAuthController
     /** @param array<string,mixed> $data */
     private function page(string $template, string $title, array $data, int $status = 200): Response
     {
-        $content = $this->view->render($template, $data + ['csrf' => $this->csrf->token()]);
+        $content = $this->view->render($template, $data + [
+            'csrf' => $this->csrf->token(),
+            'salonName' => $this->branding->salonName(),
+            'logoUrl' => $this->branding->logoUrl($this->basePath),
+        ]);
 
         return Response::html($this->view->render('layout/admin', [
             'title' => $title,
             'content' => $content,
             'adminUser' => null,
+            'branding' => $this->branding,
             'csrf' => $this->csrf->token(),
         ]), $status);
     }

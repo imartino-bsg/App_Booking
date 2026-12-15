@@ -193,6 +193,7 @@ final class AdminAuthTest extends DbTestCase
         InstallConfig::write($path, [
             'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
             'app' => ['env' => 'dev', 'base_url' => 'http://localhost/sub'],
+            'branding' => ['salon_name' => 'Salone Rosa', 'color_primary' => '#aa1122', 'logo' => 'logo.png'],
         ]);
         $_SERVER['SCRIPT_NAME'] = '/sub/index.php';
         try {
@@ -291,5 +292,13 @@ final class AdminAuthTest extends DbTestCase
         $bad = $app->handle(new Request('GET', '/admin/reset', ['token' => 'zzz']));
         $this->assertStringContainsString('href="/sub/admin/password-reset"', $bad->body);
         $this->assertStringContainsString('non è valido', $bad->body);
+    }
+
+    public function test_login_page_shows_salon_branding(): void
+    {
+        $r = $this->app($this->session)->handle(new Request('GET', '/admin/login'));
+        $this->assertStringContainsString('<h1>Salone Rosa</h1>', $r->body);
+        $this->assertStringContainsString('--color-primary:#aa1122', $r->body);
+        $this->assertStringContainsString('src="/sub/media/logo.png"', $r->body);
     }
 }
