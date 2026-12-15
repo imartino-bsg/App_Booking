@@ -130,3 +130,19 @@ button.secondary { min-height: 44px; padding: .5rem 1rem; border: 1px solid #9ca
 .closure-list { list-style: none; margin: 0; padding: 0; }
 .closure-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem 0; border-top: 1px solid #e5e7eb; }
 .closure-list li > div { display: flex; flex-direction: column; gap: .15rem; }
+
+/* ---------- Installazione e sezione tecnica ---------- */
+.install { max-width: 44rem; margin: 1.5rem auto; }
+.wizard-steps { display: flex; flex-wrap: wrap; gap: .25rem .9rem; padding-left: 1.25rem; font-size: .9rem; }
+.wizard-steps li[aria-current="step"] { font-weight: 700; }
+.req-list { list-style: none; padding: 0; }
+.req-list li { display: flex; flex-direction: column; padding: .5rem 0; border-top: 1px solid #e5e7eb; }
+.req-list li.ok strong { color: #065f46; }
+.req-list li.ko strong { color: #b91c1c; }
+.req-list .hint { color: #4b5563; font-size: .9rem; }
+.settings-form > .full, .settings-form > .form-actions, .settings-form > p { grid-column: 1 / -1; }
+.form-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.summary { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; }
+.summary dt { font-weight: 600; }
+.summary dd { margin: 0; overflow-wrap: anywhere; }
+pre.cmd, code.copy { display: block; padding: .6rem .8rem; background: #f1f5f9; border-radius: 6px; overflow-x: auto; user-select: all; }

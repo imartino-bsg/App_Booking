@@ -1,0 +1,357 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration\Web;
+
+use App\App;
+use App\Config\InstallConfig;
+use App\Http\Request;
+use App\Http\Response;
+use App\Install\RequirementsChecker;
+use App\Security\Role;
+use App\Security\Session;
+use Tests\Support\ArrayMailer;
+use Tests\Support\DbTestCase;
+
+final class InstallTest extends DbTestCase
+{
+    private Session $session;
+    private ArrayMailer $mailer;
+    private string $dataDir = '';
+    private App $app;
+    /** @var list<array<string,mixed>> configurazioni SMTP passate alla fabbrica dei mailer */
+    private array $mailerConfigs = [];
+    private string|false $oldErrorLog = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->oldErrorLog = ini_set('error_log', '/dev/null');
+        $this->session = Session::forTesting();
+        $this->mailer = new ArrayMailer();
+        $this->dataDir = sys_get_temp_dir() . '/install_data_' . bin2hex(random_bytes(5));
+        mkdir($this->dataDir, 0775, true);
+        $this->app = $this->notInstalledApp();
+    }
+
+    protected function tearDown(): void
+    {
+        ini_set('error_log', (string) $this->oldErrorLog);
+        self::removeTree($this->dataDir);
+    }
+
+    /** App non installata: la config contiene solo la cartella dati di prova. */
+    private function notInstalledApp(?RequirementsChecker $checker = null): App
+    {
+        $path = sys_get_temp_dir() . '/install_app_' . bin2hex(random_bytes(5)) . '.php';
+        InstallConfig::write($path, ['paths' => ['data' => $this->dataDir]]);
+        try {
+            $app = new App(InstallConfig::load($path));
+        } finally {
+            unlink($path);
+        }
+        $this->assertFalse($app->config()->isInstalled());
+        $app->useSession($this->session);
+        $app->useMailerFactory(function (array $smtp) {
+            $this->mailerConfigs[] = $smtp;
+
+            return $this->mailer;
+        });
+        $app->useRequirementsChecker($checker ?? new RequirementsChecker($this->dataDir, static fn (): bool => true));
+
+        return $app;
+    }
+
+    private function installedApp(): App
+    {
+        $path = sys_get_temp_dir() . '/install_app_' . bin2hex(random_bytes(5)) . '.php';
+        InstallConfig::write($path, [
+            'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
+            'app' => ['env' => 'prod', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
+            'paths' => ['data' => $this->dataDir],
+        ]);
+        try {
+            $app = new App(InstallConfig::load($path));
+        } finally {
+            unlink($path);
+        }
+        $app->useSession($this->session);
+
+        return $app;
+    }
+
+    private function get(string $path = '/install', array $query = []): Response
+    {
+        return $this->app->handle(new Request('GET', $path, $query));
+    }
+
+    /** @param array<string,mixed> $data */
+    private function post(array $data, array $files = []): Response
+    {
+        return $this->app->handle(new Request('POST', '/install', [], ['_csrf' => $this->app->csrf()->token()] + $data, $files));
+    }
+
+    private function dbData(array $o = []): array
+    {
+        return $o + [
+            'step' => '2',
+            'db_host' => self::env('TEST_DB_HOST', '127.0.0.1'),
+            'db_name' => self::databaseName(),
+            'db_user' => self::env('TEST_DB_USER', 'booking'),
+            'db_pass' => self::env('TEST_DB_PASS', 'booking'),
+        ];
+    }
+
+    private function accountsData(): array
+    {
+        return [
+            'step' => '3',
+            'installer_email' => 'Tecnico@Esempio.test',
+            'installer_password' => 'password-tecnico-1',
+            'owner_email' => 'titolare@salone.test',
+            'owner_password' => 'password-titolare-1',
+        ];
+    }
+
+    private function salonData(array $o = []): array
+    {
+        return $o + [
+            'step' => '4',
+            'salon_name' => 'Salone Rosa',
+            'color_primary' => '#112233',
+            'color_accent' => '#aabbcc',
+            'font' => 'elegante',
+            'base_url' => 'https://salone.example/prenota/',
+            'timezone' => 'Europe/Rome',
+        ];
+    }
+
+    private function smtpData(array $o = []): array
+    {
+        return $o + [
+            'step' => '5',
+            'action' => 'save',
+            'smtp_host' => 'smtps.aruba.it',
+            'smtp_port' => '465',
+            'smtp_secure' => 'ssl',
+            'smtp_user' => 'info@salone.example',
+            'smtp_pass' => 'segreto-smtp-123',
+            'smtp_from_email' => 'info@salone.example',
+            'smtp_from_name' => 'Salone Rosa',
+        ];
+    }
+
+    private function assertNextStep(Response $r, int $step): void
+    {
+        $this->assertSame(302, $r->status, $r->body);
+        $this->assertSame('/install', $r->headers['Location']);
+        $page = $this->get();
+        $this->assertSame(200, $page->status);
+        $this->assertStringContainsString('data-step="' . $step . '"', $page->body);
+    }
+
+    private function passRequirements(): void
+    {
+        $this->assertNextStep($this->post(['step' => '1']), 2);
+    }
+
+    public function test_install_unavailable_once_installed(): void
+    {
+        $this->app = $this->installedApp();
+
+        $this->assertSame(404, $this->get()->status);
+        $this->assertSame(404, $this->post(['step' => '1'])->status);
+        $this->assertSame(404, $this->get('/install/rewrite-check')->status);
+    }
+
+    public function test_not_installed_redirects_everything_to_install_and_rewrite_check_answers_ok(): void
+    {
+        $r = $this->get('/');
+        $this->assertSame(302, $r->status);
+        $this->assertSame('/install', $r->headers['Location']);
+
+        $check = $this->get('/install/rewrite-check');
+        $this->assertSame(200, $check->status);
+        $this->assertSame('ok', $check->body);
+    }
+
+    public function test_requirements_block_when_extension_missing(): void
+    {
+        $this->app = $this->notInstalledApp(new RequirementsChecker(
+            $this->dataDir,
+            static fn (): bool => true,
+            static fn (string $ext): bool => $ext !== 'pdo_mysql',
+        ));
+
+        $page = $this->get();
+        $this->assertSame(200, $page->status);
+        $this->assertStringContainsString('data-step="1"', $page->body);
+        $this->assertStringContainsString('pdo_mysql', $page->body);
+        $this->assertStringNotContainsString('Avanti', $page->body);
+
+        $r = $this->post(['step' => '1']);
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('data-step="1"', $this->get()->body);
+        // non si salta avanti dall'indirizzo
+        $this->assertStringContainsString('data-step="1"', $this->get('/install', ['passo' => '2'])->body);
+    }
+
+    public function test_requirements_checker_reports_each_requirement(): void
+    {
+        $checker = new RequirementsChecker($this->dataDir . '/manca', static fn (): bool => false, static fn (): bool => true);
+        $results = $checker->check();
+
+        $labels = array_column($results, 'label');
+        foreach (['PHP', 'pdo_mysql', 'openssl', 'mbstring', 'curl', 'fileinfo', 'data/', 'mod_rewrite'] as $needle) {
+            $this->assertNotEmpty(array_filter($labels, static fn (string $l): bool => str_contains($l, $needle)), $needle);
+        }
+        $failed = array_values(array_filter($results, static fn (array $r): bool => !$r['ok']));
+        $this->assertCount(1, $failed); // la cartella mancante viene creata; resta solo mod_rewrite
+        $this->assertStringContainsString('mod_rewrite', $failed[0]['label']);
+        $this->assertNotSame('', $failed[0]['hint']);
+        $this->assertFalse(RequirementsChecker::allOk($results));
+    }
+
+    public function test_post_without_csrf_is_rejected(): void
+    {
+        $r = $this->app->handle(new Request('POST', '/install', [], ['step' => '1']));
+        $this->assertSame(400, $r->status);
+        $this->assertStringContainsString('data-step="1"', $this->get()->body);
+    }
+
+    public function test_bad_database_credentials_show_error(): void
+    {
+        $this->passRequirements();
+
+        $r = $this->post($this->dbData(['db_pass' => 'password-sbagliata<b>']));
+
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('Connessione al database non riuscita: ', $r->body);
+        $this->assertStringNotContainsString('password-sbagliata', $r->body);
+        $this->assertStringContainsString('data-step="2"', $this->get()->body);
+    }
+
+    public function test_step_validation_messages(): void
+    {
+        $this->passRequirements();
+        $this->assertNextStep($this->post($this->dbData()), 3);
+
+        $r = $this->post(['installer_password' => 'corta'] + $this->accountsData());
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('La password deve avere almeno 10 caratteri.', $r->body);
+        $this->assertStringNotContainsString('password-titolare-1', $r->body);
+
+        $r = $this->post(['owner_email' => 'non-una-email'] + $this->accountsData());
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('Email non valida.', $r->body);
+
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+        $r = $this->post($this->salonData(['color_primary' => 'rosso', 'base_url' => 'ftp://x', 'timezone' => 'Europe/Atlantide', 'font' => 'comic']));
+        $this->assertSame(422, $r->status);
+        foreach (['Il colore deve essere nel formato #rrggbb.', "L'indirizzo deve iniziare con http:// o https://.", 'Fuso orario non valido.', 'Scegli uno dei font proposti.'] as $msg) {
+            $this->assertStringContainsString(htmlspecialchars($msg, ENT_QUOTES), $r->body);
+        }
+    }
+
+    public function test_full_wizard_writes_config_and_creates_users(): void
+    {
+        // 1. requisiti
+        $page = $this->get();
+        $this->assertStringContainsString('data-step="1"', $page->body);
+        $this->assertStringContainsString('Avanti', $page->body);
+        $this->passRequirements();
+
+        // 2. database + migrazioni
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM schema_migrations WHERE version = '001_schema.sql'"));
+
+        // 3. account
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+
+        // 4. salone
+        $this->assertNextStep($this->post($this->salonData()), 5);
+
+        // 5. email, con invio di prova all'installatore
+        $page = $this->get();
+        $this->assertStringContainsString('Invia email di prova', $page->body);
+        $r = $this->post($this->smtpData(['action' => 'test']));
+        $this->assertSame(302, $r->status);
+        $this->assertCount(1, $this->mailer->sent);
+        $this->assertSame('tecnico@esempio.test', $this->mailer->sent[0]['to']);
+        $this->assertSame('smtps.aruba.it', $this->mailerConfigs[0]['host']);
+        $this->assertSame(465, $this->mailerConfigs[0]['port']);
+        $page = $this->get();
+        $this->assertStringContainsString('Email di prova inviata a tecnico@esempio.test.', $page->body);
+        $this->assertStringNotContainsString('segreto-smtp-123', $page->body);
+        // password lasciata vuota: resta quella già inserita
+        $this->assertNextStep($this->post($this->smtpData(['smtp_pass' => ''])), 6);
+
+        // 6. Google
+        $page = $this->get();
+        $this->assertStringContainsString('https://salone.example/prenota/auth/google/callback', $page->body);
+        $this->assertStringContainsString('guida-installazione', $page->body);
+        $this->assertNextStep($this->post(['step' => '6', 'google_client_id' => 'cid.apps.googleusercontent.com', 'google_client_secret' => 'segreto-google']), 7);
+
+        // 7. riepilogo e cron
+        $page = $this->get();
+        $this->assertStringContainsString('/bin/cron.php', $page->body);
+        $this->assertStringContainsString('15 minuti', $page->body);
+        $this->assertStringContainsString('Completa installazione', $page->body);
+        $this->assertStringNotContainsString('segreto-google', $page->body);
+        $this->assertStringNotContainsString('password-tecnico-1', $page->body);
+        $this->assertFileDoesNotExist($this->dataDir . '/config.php');
+
+        $r = $this->post(['step' => '7']);
+        $this->assertSame(302, $r->status, $r->body);
+        $this->assertSame('/admin/login', $r->headers['Location']);
+
+        $c = InstallConfig::load($this->dataDir . '/config.php');
+        $this->assertTrue($c->isInstalled());
+        $this->assertSame(64, strlen($c->get('app.secret')));
+        $this->assertSame('prod', $c->get('app.env'));
+        $this->assertSame('https://salone.example/prenota', $c->get('app.base_url'));
+        $this->assertSame('Europe/Rome', $c->get('app.timezone'));
+        $this->assertSame(self::env('TEST_DB_PASS', 'booking'), $c->get('db.pass'));
+        $this->assertSame('segreto-smtp-123', $c->get('smtp.pass'));
+        $this->assertSame('ssl', $c->get('smtp.secure'));
+        $this->assertSame('segreto-google', $c->get('google.client_secret'));
+        $this->assertSame('#112233', $c->get('branding.color_primary'));
+        $this->assertSame('elegante', $c->get('branding.font'));
+        $this->assertSame($this->dataDir, $c->get('paths.data'));
+        $this->assertSame(['installer', 'owner'], array_column(self::$db->all('SELECT role FROM admin_users ORDER BY CAST(role AS CHAR)'), 'role'));
+        $this->assertSame('tecnico@esempio.test', self::$db->value("SELECT email FROM admin_users WHERE role = 'installer'"));
+        $this->assertNull($this->session->get('install'));
+    }
+
+    public function test_complete_refuses_when_admin_users_already_exist(): void
+    {
+        $this->passRequirements();
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+        $this->assertNextStep($this->post($this->salonData()), 5);
+        $this->assertNextStep($this->post($this->smtpData()), 6);
+        $this->assertNextStep($this->post(['step' => '6', 'google_client_id' => '', 'google_client_secret' => '']), 7);
+        self::$db->insert('admin_users', ['email' => 'vecchio@salone.test', 'password_hash' => 'x', 'role' => Role::Owner->value]);
+
+        $r = $this->post(['step' => '7']);
+
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('Nel database ci sono già account', $r->body);
+        $this->assertFileDoesNotExist($this->dataDir . '/config.php');
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'));
+    }
+
+    private static function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $f) {
+            if ($f !== '.' && $f !== '..') {
+                is_dir("$dir/$f") ? self::removeTree("$dir/$f") : unlink("$dir/$f");
+            }
+        }
+        rmdir($dir);
+    }
+}

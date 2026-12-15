@@ -22,6 +22,7 @@ use App\Db\Database;
 use App\Http\Request;
 use App\Http\Response;
 use App\Http\Router;
+use App\Install\RequirementsChecker;
 use App\Notify\EmailChannel;
 use App\Notify\Mailer;
 use App\Notify\IcsGenerator;
@@ -43,13 +44,16 @@ use App\Web\AccountController;
 use App\Web\AdminAgendaController;
 use App\Web\AdminAuthController;
 use App\Web\AdminSettingsController;
+use App\Web\AdminTechController;
 use App\Web\BookingApiController;
 use App\Web\BookingController;
 use App\Web\CatalogSelection;
 use App\Web\GoogleAuthController;
+use App\Web\InstallController;
 use App\Web\MediaController;
 use App\Web\PrivacyController;
 use App\Web\ShowcaseController;
+use Closure;
 use RuntimeException;
 
 final class App
@@ -131,10 +135,47 @@ final class App
         return $this->service('mailer', fn () => new SmtpMailer($this->config));
     }
 
-    /** Sessione lazy: il cookie parte solo quando un handler la usa davvero. */
+    /**
+     * Mailer costruito da una configurazione SMTP qualsiasi (non quella salvata): serve all'email di prova
+     * della procedura guidata e della sezione tecnica, prima che i valori siano salvati.
+     * @return Closure(array<string,mixed>):Mailer
+     */
+    public function mailerFactory(): Closure
+    {
+        return $this->service('mailerFactory', fn () => static fn (array $smtp): Mailer => new SmtpMailer(InstallConfig::fromArray(['smtp' => $smtp])));
+    }
+
+    /** Sostituisce la fabbrica dei mailer di prova (test). @param Closure(array<string,mixed>):Mailer $factory */
+    public function useMailerFactory(Closure $factory): void
+    {
+        $this->services['mailerFactory'] = $factory;
+    }
+
+    public function requirementsChecker(): RequirementsChecker
+    {
+        return $this->service('requirementsChecker', fn () => new RequirementsChecker(
+            $this->dataDir(),
+            fn (): bool => $this->probeRewrite(),
+        ));
+    }
+
+    /** Sostituisce il controllo dei requisiti (test, con estensioni e mod_rewrite simulati). */
+    public function useRequirementsChecker(RequirementsChecker $c): void
+    {
+        $this->services['requirementsChecker'] = $c;
+    }
+
+    /**
+     * Sessione lazy: il cookie parte solo quando un handler la usa davvero. Prima dell'installazione il cookie
+     * è "secure" solo se la richiesta arriva già in HTTPS, così la procedura guidata funziona anche in locale.
+     */
     public function session(): Session
     {
-        return $this->service('session', fn () => Session::lazy(!$this->config->isDev(), $this->basePath === '' ? '/' : $this->basePath));
+        return $this->service('session', function () {
+            $secure = $this->config->isInstalled() ? !$this->config->isDev() : self::requestIsHttps();
+
+            return Session::lazy($secure, $this->basePath === '' ? '/' : $this->basePath);
+        });
     }
 
     /** Sostituisce la sessione (test, con Session::forTesting()). */
@@ -318,9 +359,41 @@ final class App
         return (string) $this->config->get('paths.data', $this->root . '/data');
     }
 
+    /** File di configurazione scritto dalla procedura guidata e dalla sezione tecnica. */
+    private function configPath(): string
+    {
+        return $this->dataDir() . '/config.php';
+    }
+
+    private static function requestIsHttps(): bool
+    {
+        return !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['', 'off'], true)
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    }
+
+    /** mod_rewrite: chiede /install/rewrite-check allo stesso host, come farebbe un visitatore. */
+    private function probeRewrite(): bool
+    {
+        if (PHP_SAPI === 'cli-server') {
+            return true; // il server integrato di PHP passa già ogni indirizzo a index.php (e servirebbe una sola richiesta per volta)
+        }
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+        if (preg_match('/^[A-Za-z0-9.-]+(:\d{1,5})?$/', $host) !== 1) {
+            return false;
+        }
+
+        return RequirementsChecker::probeUrl(
+            (self::requestIsHttps() ? 'https' : 'http') . '://' . $host . $this->basePath . '/install/rewrite-check'
+        );
+    }
+
     public function handle(Request $r): Response
     {
-        if (!$this->config->isInstalled() && $r->path !== '/install' && !str_starts_with($r->path, '/assets/')) {
+        $isInstall = $r->path === '/install' || str_starts_with($r->path, '/install/');
+        if ($this->config->isInstalled() && $isInstall) {
+            return Response::html('Pagina non trovata', 404);
+        }
+        if (!$this->config->isInstalled() && !$isInstall && !str_starts_with($r->path, '/assets/')) {
             return Response::redirect($this->basePath . '/install');
         }
 
@@ -341,6 +414,23 @@ final class App
     /** Ogni task successivo registra qui le sue rotte. */
     private function registerRoutes(): void
     {
+        // Procedura guidata: nessun servizio legato al database o alla config salvata.
+        $install = fn (): InstallController => $this->service('installController', fn () => new InstallController(
+            $this->config,
+            $this->requirementsChecker(),
+            $this->mailerFactory(),
+            fn (Database $db): AdminAuth => new AdminAuth($db, $this->session(), $this->mailer(), $this->view, $this->config, $this->clock()),
+            $this->session(),
+            $this->csrf(),
+            $this->view,
+            $this->root,
+            $this->dataDir(),
+            $this->basePath,
+        ));
+        $this->router->add('GET', '/install', fn (Request $r) => $install()->page($r));
+        $this->router->add('POST', '/install', fn (Request $r) => $install()->submit($r));
+        $this->router->add('GET', '/install/rewrite-check', fn (Request $r) => $install()->rewriteCheck($r));
+
         $auth = fn (): AdminAuthController => $this->service('adminAuthController', fn () => new AdminAuthController(
             $this->adminAuth(),
             $this->csrf(),
@@ -480,6 +570,24 @@ final class App
             $this->router->add('GET', '/admin/impostazioni/' . $section, fn (Request $r) => $settings()->show($r, $section));
             $this->router->add('POST', '/admin/impostazioni/' . $section, fn (Request $r) => $settings()->save($r, $section));
         }
+
+        $tech = fn (): AdminTechController => $this->service('adminTechController', fn () => new AdminTechController(
+            fn (Request $r): ?Response => $this->requireAdmin($r, Role::Installer),
+            $this->adminAuth(),
+            $this->csrf(),
+            $this->session(),
+            $this->view,
+            $this->branding(),
+            $this->config,
+            $this->db(),
+            $this->mailerFactory(),
+            $this->configPath(),
+            $this->dataDir() . '/uploads',
+            $this->root,
+            $this->basePath,
+        ));
+        $this->router->add('GET', '/admin/tecnico', fn (Request $r) => $tech()->show($r));
+        $this->router->add('POST', '/admin/tecnico', fn (Request $r) => $tech()->save($r));
 
         $media = fn (): MediaController => $this->service('mediaController', fn () => new MediaController($this->dataDir() . '/uploads'));
         $this->router->add('GET', '/media/{name}', fn (Request $r) => $media()->serve($r));

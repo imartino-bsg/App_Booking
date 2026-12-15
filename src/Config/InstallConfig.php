@@ -26,6 +26,16 @@ final class InstallConfig
         return new self(is_array($data) ? $data : []);
     }
 
+    /**
+     * Config in memoria, non letta da file: serve alla procedura guidata e alla sezione tecnica per provare
+     * i valori del form (es. l'email di prova) prima di salvarli.
+     * @param array<string,mixed> $data
+     */
+    public static function fromArray(array $data): self
+    {
+        return new self($data);
+    }
+
     public function isInstalled(): bool
     {
         return $this->get('db.dsn') !== null;

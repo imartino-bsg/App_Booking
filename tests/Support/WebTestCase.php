@@ -47,26 +47,30 @@ abstract class WebTestCase extends DbTestCase
         $this->buildApp([]);
     }
 
-    /** Ricostruisce l'applicazione con valori di branding diversi (stessa sessione, orologio, mailer e cartella dati). */
-    protected function rebuildApp(array $branding, array $app = [], string $scriptName = '/index.php'): void
+    /**
+     * Ricostruisce l'applicazione con valori di branding diversi (stessa sessione, orologio, mailer e cartella dati).
+     * @param array<string,mixed> $extra altre sezioni della config (es. smtp, google), unite in profondità
+     */
+    protected function rebuildApp(array $branding, array $app = [], string $scriptName = '/index.php', array $extra = []): void
     {
-        $this->buildApp($branding, $app, $scriptName);
+        $this->buildApp($branding, $app, $scriptName, $extra);
     }
 
     /**
      * @param array<string,string> $branding sovrascrive i valori di branding predefiniti
      * @param array<string,string> $app sovrascrive i valori della sezione app (es. base_url)
+     * @param array<string,mixed> $extra altre sezioni della config, unite in profondità
      */
-    private function buildApp(array $branding, array $app = [], string $scriptName = '/index.php'): void
+    private function buildApp(array $branding, array $app = [], string $scriptName = '/index.php', array $extra = []): void
     {
         $path = sys_get_temp_dir() . '/web_app_' . bin2hex(random_bytes(5)) . '.php';
-        InstallConfig::write($path, [
+        InstallConfig::write($path, array_replace_recursive([
             'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
             'app' => $app + ['env' => 'dev', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
             'paths' => ['data' => $this->dataDir],
             'google' => ['fake' => true],
             'branding' => $branding + ['salon_name' => 'Salone Rosa'],
-        ]);
+        ], $extra));
         $_SERVER['SCRIPT_NAME'] = $scriptName;
         try {
             $this->app = new App(InstallConfig::load($path));

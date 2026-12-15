@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Web;
+
+use App\Config\InstallConfig;
+use App\Db\Database;
+use App\Http\Request;
+use App\Http\Response;
+use App\Install\ConfigForm;
+use App\Notify\Mailer;
+use App\Security\AdminAuth;
+use App\Security\Csrf;
+use App\Security\Session;
+use App\Support\Branding;
+use App\Support\Uploads;
+use App\View;
+use Closure;
+use InvalidArgumentException;
+use Throwable;
+
+/**
+ * Sezione tecnica, solo per l'installatore: gli stessi campi dei passi 4–6 della procedura guidata, l'email di
+ * prova e le versioni installate. Il salvataggio riscrive data/config.php partendo dalla config caricata,
+ * così le chiavi non mostrate (database, segreto dell'app, ambiente) restano come sono.
+ */
+final class AdminTechController
+{
+    private const FLASH = 'tech';
+    private const TEST_SUBJECT = 'Email di prova';
+
+    /**
+     * @param Closure(Request):?Response $guard accesso dell'installatore (App::requireAdmin con Role::Installer)
+     * @param Closure(array<string,mixed>):Mailer $mailerFactory mailer costruito dai valori SMTP del form
+     */
+    public function __construct(
+        private readonly Closure $guard,
+        private readonly AdminAuth $auth,
+        private readonly Csrf $csrf,
+        private readonly Session $session,
+        private readonly View $view,
+        private readonly Branding $branding,
+        private readonly InstallConfig $config,
+        private readonly Database $db,
+        private readonly Closure $mailerFactory,
+        private readonly string $configPath,
+        private readonly string $uploadsDir,
+        private readonly string $root,
+        private readonly string $basePath,
+    ) {
+    }
+
+    public function show(Request $r): Response
+    {
+        if ($denied = ($this->guard)($r)) {
+            return $denied;
+        }
+
+        return $this->render(['flash' => $this->session->flash(self::FLASH)]);
+    }
+
+    public function save(Request $r): Response
+    {
+        if ($denied = ($this->guard)($r)) {
+            return $denied;
+        }
+        if (!$this->csrf->check(is_string($r->body['_csrf'] ?? null) ? $r->body['_csrf'] : null)) {
+            return Response::html('Sessione scaduta. Riprova.', 400);
+        }
+
+        $salon = ConfigForm::salon($r->body);
+        $smtp = ConfigForm::smtp($r->body, (string) $this->config->get('smtp.pass', ''));
+        $google = ConfigForm::google($r->body, (string) $this->config->get('google.client_secret', ''));
+        $old = $salon['old'] + $smtp['old'] + $google['old'];
+
+        if (($r->body['action'] ?? '') === 'test') {
+            if ($smtp['errors'] !== []) {
+                return $this->render(['errors' => $smtp['errors'], 'old' => $old], 422);
+            }
+
+            return $this->render(['old' => $old, 'flash' => $this->sendTest($smtp['config']['smtp'])]);
+        }
+
+        $errors = $salon['errors'] + $smtp['errors'] + $google['errors'];
+        $logo = null;
+        $upload = $r->files['logo'] ?? null;
+        if ($errors === [] && is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            try {
+                $logo = Uploads::store($upload, $this->uploadsDir);
+            } catch (InvalidArgumentException $e) {
+                $errors['logo'] = $e->getMessage();
+            }
+        }
+        if ($errors !== []) {
+            return $this->render(['errors' => $errors, 'old' => $old], 422);
+        }
+
+        $changes = array_replace_recursive($salon['config'], $smtp['config'], $google['config']);
+        if ($logo !== null) {
+            $changes['branding']['logo'] = $logo;
+        }
+        try {
+            InstallConfig::write($this->configPath, array_replace_recursive($this->config->all(), $changes));
+        } catch (Throwable $e) {
+            error_log('Sezione tecnica: ' . $e->getMessage());
+
+            return $this->render([
+                'old' => $old,
+                'errors' => ['save' => 'Impossibile salvare la configurazione: controlla che la cartella data/ sia scrivibile.'],
+            ], 500);
+        }
+        $this->session->flash(self::FLASH, 'Modifiche salvate.');
+
+        return Response::redirect($this->basePath . '/admin/tecnico');
+    }
+
+    /** @param array<string,mixed> $smtp */
+    private function sendTest(array $smtp): string
+    {
+        $to = (string) $this->auth->current()?->email;
+        try {
+            ($this->mailerFactory)($smtp)->send(
+                $to,
+                '',
+                self::TEST_SUBJECT,
+                $this->view->render('install/test-email', ['html' => true]),
+                $this->view->render('install/test-email', ['html' => false]),
+                [],
+            );
+
+            return 'Email di prova inviata a ' . $to . '.';
+        } catch (Throwable $e) {
+            error_log('Email di prova: ' . $e->getMessage());
+
+            return 'Invio non riuscito: controlla server, porta, sicurezza, utente e password. I dettagli sono nel registro degli errori di PHP.';
+        }
+    }
+
+    /** @param array<string,mixed> $extra errori, valori del form e messaggio */
+    private function render(array $extra, int $status = 200): Response
+    {
+        $csrf = $this->csrf->token();
+        $values = ($extra['old'] ?? []) + ConfigForm::formValues($this->config->all());
+        $version = @file_get_contents($this->root . '/VERSION');
+        $content = $this->view->render('admin/tech', [
+            'csrf' => $csrf,
+            'flash' => $extra['flash'] ?? null,
+            'errors' => $extra['errors'] ?? [],
+            'values' => $values,
+            'logo' => (string) $this->config->get('branding.logo', ''),
+            'hasSmtpPass' => (string) $this->config->get('smtp.pass', '') !== '',
+            'hasGoogleSecret' => (string) $this->config->get('google.client_secret', '') !== '',
+            'appVersion' => is_string($version) ? trim($version) : '',
+            'dbVersion' => (string) $this->db->value('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1'),
+            'cron' => 'php ' . (realpath($this->root) ?: $this->root) . '/bin/cron.php',
+        ]);
+
+        return Response::html($this->view->render('layout/admin', [
+            'title' => 'Sezione tecnica',
+            'content' => $content,
+            'adminUser' => $this->auth->current(),
+            'branding' => $this->branding,
+            'csrf' => $csrf,
+            'active' => 'tecnico',
+        ]), $status);
+    }
+}
