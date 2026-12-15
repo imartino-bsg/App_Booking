@@ -13,4 +13,33 @@ require __DIR__ . '/vendor/autoload.php';
 
 $config = App\Config\InstallConfig::load(__DIR__ . '/data/config.php');
 $app = new App\App($config, __DIR__);
-$app->handle(App\Http\Request::fromGlobals())->send();
+$response = $app->handle(App\Http\Request::fromGlobals());
+
+// Il visitatore deve avere la pagina subito: chiudiamo la connessione prima del pseudo-cron.
+$canFinish = function_exists('fastcgi_finish_request');
+if ($config->isInstalled()) {
+    ignore_user_abort(true);
+    if (!$canFinish) {
+        $response = new App\Http\Response($response->status, $response->body, $response->headers + [
+            'Connection' => 'close',
+            'Content-Length' => (string) strlen($response->body),
+        ]);
+    }
+}
+$response->send();
+
+if ($config->isInstalled()) {
+    try {
+        if ($canFinish) {
+            fastcgi_finish_request();
+        } else {
+            while (ob_get_level() > 0) {
+                ob_end_flush();
+            }
+            flush();
+        }
+        $app->pseudoCron()->maybeRun($app->clock()->now());
+    } catch (Throwable $e) {
+        error_log('Pseudo-cron: ' . $e->getMessage());
+    }
+}
