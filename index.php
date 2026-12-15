@@ -26,6 +26,8 @@ if ($config->isInstalled()) {
         ]);
     }
 }
+// Libera il lock di sessione: la prossima richiesta dello stesso visitatore non aspetta il pseudo-cron.
+$app->closeSession();
 $response->send();
 
 if ($config->isInstalled()) {
