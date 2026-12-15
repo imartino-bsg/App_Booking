@@ -48,23 +48,26 @@ abstract class WebTestCase extends DbTestCase
     }
 
     /** Ricostruisce l'applicazione con valori di branding diversi (stessa sessione, orologio, mailer e cartella dati). */
-    protected function rebuildApp(array $branding): void
+    protected function rebuildApp(array $branding, array $app = [], string $scriptName = '/index.php'): void
     {
-        $this->buildApp($branding);
+        $this->buildApp($branding, $app, $scriptName);
     }
 
-    /** @param array<string,string> $branding sovrascrive i valori di branding predefiniti */
-    private function buildApp(array $branding): void
+    /**
+     * @param array<string,string> $branding sovrascrive i valori di branding predefiniti
+     * @param array<string,string> $app sovrascrive i valori della sezione app (es. base_url)
+     */
+    private function buildApp(array $branding, array $app = [], string $scriptName = '/index.php'): void
     {
         $path = sys_get_temp_dir() . '/web_app_' . bin2hex(random_bytes(5)) . '.php';
         InstallConfig::write($path, [
             'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
-            'app' => ['env' => 'dev', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
+            'app' => $app + ['env' => 'dev', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
             'paths' => ['data' => $this->dataDir],
             'google' => ['fake' => true],
             'branding' => $branding + ['salon_name' => 'Salone Rosa'],
         ]);
-        $_SERVER['SCRIPT_NAME'] = '/index.php';
+        $_SERVER['SCRIPT_NAME'] = $scriptName;
         try {
             $this->app = new App(InstallConfig::load($path));
         } finally {

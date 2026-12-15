@@ -50,9 +50,9 @@ final class ShowcaseController
             $meta[] = ['name', 'description', $summary];
             $meta[] = ['property', 'og:description', $summary];
         }
-        if ($hero !== '') {
-            $base = rtrim((string) $this->config->get('app.base_url', ''), '/');
-            $meta[] = ['property', 'og:image', $base . $this->basePath . '/media/' . rawurlencode($hero)];
+        $base = rtrim((string) $this->config->get('app.base_url', ''), '/');
+        if ($hero !== '' && $base !== '') { // base_url comprende già l'eventuale sottocartella
+            $meta[] = ['property', 'og:image', $base . '/media/' . rawurlencode($hero)];
         }
 
         $phone = PhoneNumber::normalize($s->get('salon_phone'));

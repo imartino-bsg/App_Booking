@@ -119,6 +119,22 @@ final class ShowcaseTest extends WebTestCase
         $this->assertStringContainsString('<meta property="og:image" content="https://salone.test/media/hero%201.jpg">', $html);
     }
 
+    public function test_og_image_does_not_double_the_subfolder(): void
+    {
+        $this->rebuildApp([], ['base_url' => 'https://x.it/salone/'], '/salone/index.php');
+        $this->set('hero_photo', 'hero.jpg');
+        $html = $this->request('GET', '/')->body;
+        $this->assertStringContainsString('<meta property="og:image" content="https://x.it/salone/media/hero.jpg">', $html);
+        $this->assertStringContainsString('src="/salone/media/hero.jpg"', $html);
+    }
+
+    public function test_no_og_image_with_empty_base_url(): void
+    {
+        $this->rebuildApp([], ['base_url' => '']);
+        $this->set('hero_photo', 'hero.jpg');
+        $this->assertStringNotContainsString('og:image', $this->home());
+    }
+
     public function test_no_og_image_without_hero_photo(): void
     {
         $html = $this->home();
