@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Security;
 
 use App\Security\Session;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 final class SessionTest extends TestCase
@@ -32,6 +33,8 @@ final class SessionTest extends TestCase
         @rmdir($this->dir);
     }
 
+    /** Processo separato: le impostazioni di sessione non si possono cambiare se un altro test ha una sessione attiva. */
+    #[RunInSeparateProcess]
     public function test_storage_uses_private_save_path_and_own_garbage_collection(): void
     {
         $s = Session::lazy(true, '/', $this->dir . '/sessions');

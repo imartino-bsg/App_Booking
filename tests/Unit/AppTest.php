@@ -68,6 +68,7 @@ final class AppTest extends TestCase
     public function test_not_installed_lets_install_and_assets_through(): void
     {
         $app = $this->notInstalled();
+        $app->useSession(\App\Security\Session::forTesting()); // la pagina della procedura guidata scrive il token CSRF
         $app->router()->add('GET', '/install', fn () => Response::html('ok'));
         $this->assertSame(200, $app->handle(new Request('GET', '/install'))->status);
         $this->assertSame(404, $app->handle(new Request('GET', '/assets/css/x.css'))->status);
