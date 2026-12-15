@@ -26,6 +26,12 @@ final class Request
     ) {
     }
 
+    /** Prefisso della sottocartella di installazione: '' alla radice, '/sub' altrimenti, senza slash finale. */
+    public static function basePath(string $scriptName): string
+    {
+        return rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
+    }
+
     public static function fromGlobals(): self
     {
         $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
@@ -33,7 +39,7 @@ final class Request
         $path = rawurldecode($path);
 
         // Installazione in sottocartella: toglie il prefisso della cartella dello script.
-        $base = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'))), '/');
+        $base = self::basePath((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
         if ($base !== '' && ($path === $base || str_starts_with($path, $base . '/'))) {
             $path = substr($path, strlen($base));
         }
