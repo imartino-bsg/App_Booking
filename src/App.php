@@ -42,10 +42,12 @@ use App\Support\Branding;
 use App\Web\AccountController;
 use App\Web\AdminAgendaController;
 use App\Web\AdminAuthController;
+use App\Web\AdminSettingsController;
 use App\Web\BookingApiController;
 use App\Web\BookingController;
 use App\Web\CatalogSelection;
 use App\Web\GoogleAuthController;
+use App\Web\MediaController;
 use App\Web\PrivacyController;
 use RuntimeException;
 
@@ -301,13 +303,18 @@ final class App
     public function pseudoCron(): PseudoCron
     {
         return $this->service('pseudoCron', function () {
-            $dir = (string) $this->config->get('paths.data', $this->root . '/data');
+            $dir = $this->dataDir();
             if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
                 throw new RuntimeException("Cartella dati non creabile: {$dir}");
             }
 
             return new PseudoCron($this->reminderScheduler(), $this->settings(), $dir . '/cron.lock');
         });
+    }
+
+    private function dataDir(): string
+    {
+        return (string) $this->config->get('paths.data', $this->root . '/data');
     }
 
     public function handle(Request $r): Response
@@ -450,6 +457,31 @@ final class App
         $this->router->add('POST', '/admin/api/blocks', fn (Request $r) => $agenda()->createBlock($r));
         $this->router->add('DELETE', '/admin/api/blocks/{id}', fn (Request $r) => $agenda()->deleteBlock($r));
         $this->router->add('GET', '/admin/api/customers', fn (Request $r) => $agenda()->customers($r));
+
+        $settings = fn (): AdminSettingsController => $this->service('adminSettingsController', fn () => new AdminSettingsController(
+            fn (Request $r): ?Response => $this->requireAdmin($r, Role::Owner),
+            $this->adminAuth(),
+            $this->csrf(),
+            $this->session(),
+            $this->view,
+            $this->branding(),
+            $this->settings(),
+            $this->services(),
+            $this->operators(),
+            $this->schedule(),
+            $this->db(),
+            $this->clock(),
+            $this->dataDir() . '/uploads',
+            (string) $this->config->get('app.timezone', 'Europe/Rome'),
+            $this->basePath,
+        ));
+        foreach (['servizi', 'operatori', 'orari', 'chiusure', 'regole', 'vetrina'] as $section) {
+            $this->router->add('GET', '/admin/impostazioni/' . $section, fn (Request $r) => $settings()->show($r, $section));
+            $this->router->add('POST', '/admin/impostazioni/' . $section, fn (Request $r) => $settings()->save($r, $section));
+        }
+
+        $media = fn (): MediaController => $this->service('mediaController', fn () => new MediaController($this->dataDir() . '/uploads'));
+        $this->router->add('GET', '/media/{name}', fn (Request $r) => $media()->serve($r));
 
         $privacy = fn (): PrivacyController => $this->service('privacyController', fn () => new PrivacyController(
             $this->settings(),

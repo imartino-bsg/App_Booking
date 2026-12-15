@@ -31,6 +31,7 @@ abstract class WebTestCase extends DbTestCase
     private FixedClock $clock;
     private ArrayMailer $mailer;
     private string|false $oldErrorLog = false;
+    private string $dataDir = '';
 
     protected function setUp(): void
     {
@@ -40,10 +41,14 @@ abstract class WebTestCase extends DbTestCase
         $this->clock = new FixedClock(self::NOW);
         $this->mailer = new ArrayMailer();
 
+        $this->dataDir = sys_get_temp_dir() . '/web_data_' . bin2hex(random_bytes(5));
+        mkdir($this->dataDir . '/uploads', 0775, true);
+
         $path = sys_get_temp_dir() . '/web_app_' . bin2hex(random_bytes(5)) . '.php';
         InstallConfig::write($path, [
             'db' => ['dsn' => self::dsn(self::databaseName()), 'user' => self::env('TEST_DB_USER', 'booking'), 'pass' => self::env('TEST_DB_PASS', 'booking')],
             'app' => ['env' => 'dev', 'base_url' => 'https://salone.test', 'timezone' => 'Europe/Rome'],
+            'paths' => ['data' => $this->dataDir],
             'google' => ['fake' => true],
             'branding' => ['salon_name' => 'Salone Rosa'],
         ]);
@@ -62,13 +67,15 @@ abstract class WebTestCase extends DbTestCase
     protected function tearDown(): void
     {
         ini_set('error_log', (string) $this->oldErrorLog);
+        self::removeTree($this->dataDir);
     }
 
     /**
      * @param array<string,mixed> $data query (GET) o corpo del form (altri metodi)
      * @param array<string,string> $headers
+     * @param array<string,mixed> $files come $_FILES (form multipart)
      */
-    protected function request(string $method, string $path, array $data = [], array $headers = []): Response
+    protected function request(string $method, string $path, array $data = [], array $headers = [], array $files = []): Response
     {
         $method = strtoupper($method);
         $query = [];
@@ -85,7 +92,26 @@ abstract class WebTestCase extends DbTestCase
         }
         $raw = $isJson ? json_encode($data, JSON_THROW_ON_ERROR) : null;
 
-        return $this->app->handle(new Request($method, $route, $query, $body, [], $headers, '127.0.0.1', [], $raw));
+        return $this->app->handle(new Request($method, $route, $query, $body, $files, $headers, '127.0.0.1', [], $raw));
+    }
+
+    /** Cartella dati temporanea dell'installazione di prova (con uploads/). */
+    protected function dataDir(): string
+    {
+        return $this->dataDir;
+    }
+
+    private static function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $f) {
+            if ($f !== '.' && $f !== '..') {
+                is_dir("$dir/$f") ? self::removeTree("$dir/$f") : unlink("$dir/$f");
+            }
+        }
+        rmdir($dir);
     }
 
     protected function app(): App
