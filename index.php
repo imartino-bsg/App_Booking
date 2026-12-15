@@ -11,6 +11,6 @@ if (PHP_SAPI === 'cli-server') {
 
 require __DIR__ . '/vendor/autoload.php';
 
-// Task 3: la configurazione verrà caricata da data/config.php tramite InstallConfig.
-$app = new App\App([]);
+$config = App\Config\InstallConfig::load(__DIR__ . '/data/config.php');
+$app = new App\App($config, __DIR__);
 $app->handle(App\Http\Request::fromGlobals())->send();
