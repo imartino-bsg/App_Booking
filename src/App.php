@@ -38,11 +38,13 @@ use App\Security\Csrf;
 use App\Security\Role;
 use App\Security\Session;
 use App\Support\Branding;
+use App\Web\AccountController;
 use App\Web\AdminAuthController;
 use App\Web\BookingApiController;
 use App\Web\BookingController;
 use App\Web\CatalogSelection;
 use App\Web\GoogleAuthController;
+use App\Web\PrivacyController;
 use RuntimeException;
 
 final class App
@@ -387,5 +389,33 @@ final class App
         $this->router->add('GET', '/prenota/conferma', fn (Request $r) => $booking()->confirmForm($r));
         $this->router->add('POST', '/prenota/conferma', fn (Request $r) => $booking()->confirm($r));
         $this->router->add('GET', '/prenota/fatto/{id}', fn (Request $r) => $booking()->done($r));
+
+        $account = fn (): AccountController => $this->service('accountController', fn () => new AccountController(
+            $this->customerAuth(),
+            $this->appointments(),
+            $this->bookingService(),
+            $this->db(),
+            $this->mailer(),
+            new IcsGenerator(),
+            $this->csrf(),
+            $this->view,
+            $this->branding(),
+            $this->settings(),
+            $this->config,
+            $this->clock(),
+            $this->basePath,
+            fn () => $this->closeSession(),
+        ));
+        $this->router->add('GET', '/account', fn (Request $r) => $account()->index($r));
+        $this->router->add('POST', '/account/appuntamenti/{id}/disdici', fn (Request $r) => $account()->cancel($r));
+        $this->router->add('GET', '/account/appuntamenti/{id}.ics', fn (Request $r) => $account()->ics($r));
+        $this->router->add('POST', '/account/richiesta-cancellazione', fn (Request $r) => $account()->requestDeletion($r));
+
+        $privacy = fn (): PrivacyController => $this->service('privacyController', fn () => new PrivacyController(
+            $this->settings(),
+            $this->view,
+            $this->branding(),
+        ));
+        $this->router->add('GET', '/privacy', fn (Request $r) => $privacy()->page($r));
     }
 }

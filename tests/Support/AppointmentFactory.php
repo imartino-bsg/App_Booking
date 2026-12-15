@@ -18,7 +18,7 @@ final class AppointmentFactory
         bool $sendEmails = true,
         string $start = '2026-12-16 10:00',
         string $end = '2026-12-16 11:15',
-        string $source = 'online',
+        string $source = 'web',
     ): Appointment {
         $tz = new DateTimeZone('Europe/Rome');
         return new Appointment(
