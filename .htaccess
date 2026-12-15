@@ -1,5 +1,9 @@
 RewriteEngine On
 
+# Rinnovo dei certificati HTTPS (AutoSSL, Let's Encrypt): i file sotto /.well-known/ sono serviti così come sono,
+# anche in HTTP e prima del blocco dei file nascosti e del front controller.
+RewriteRule ^\.well-known/ - [L]
+
 # HTTPS forzato (escluso localhost)
 RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !=https [NC]
