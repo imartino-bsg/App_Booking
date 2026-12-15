@@ -1,0 +1,7 @@
+vendor/
+data/
+dist/
+node_modules/
+tests/e2e/screenshots/
+.phpunit.cache/
+.phpunit.result.cache

@@ -1,0 +1,19 @@
+RewriteEngine On
+
+# HTTPS forzato (escluso localhost)
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !=https [NC]
+RewriteCond %{HTTP_HOST} !^localhost(:\d+)?$ [NC]
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Cartelle interne e file nascosti: accesso negato
+RewriteRule ^(src|templates|vendor|data|migrations|tests|bin|docs)/ - [F,L]
+RewriteRule (^|/)\. - [F,L]
+
+# Solo i file esistenti sotto assets/ sono serviti direttamente
+RewriteCond %{REQUEST_URI} ^/?(.*/)?assets/ [NC]
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^ - [L]
+
+# Tutto il resto passa dal front controller
+RewriteRule ^ index.php [L]
