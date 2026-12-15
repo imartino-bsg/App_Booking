@@ -25,6 +25,7 @@ CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASS}';
 CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';
 GRANT ALL PRIVILEGES ON \`booking\\_%\`.* TO '${DB_USER}'@'localhost';
 GRANT ALL PRIVILEGES ON \`booking\\_%\`.* TO '${DB_USER}'@'127.0.0.1';
-FLUSH PRIVILEGES;"
+FLUSH PRIVILEGES;
+CREATE DATABASE IF NOT EXISTS booking_dev CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
-echo "MariaDB pronto: utente ${DB_USER} con permessi su booking_%"
+echo "MariaDB pronto: utente ${DB_USER} con permessi su booking_% (database di sviluppo booking_dev)"

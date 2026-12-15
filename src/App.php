@@ -132,7 +132,7 @@ final class App
 
     public function mailer(): Mailer
     {
-        return $this->service('mailer', fn () => new SmtpMailer($this->config));
+        return $this->service('mailer', fn () => new SmtpMailer($this->config, $this->dataDir() . '/mail'));
     }
 
     /**
@@ -142,7 +142,10 @@ final class App
      */
     public function mailerFactory(): Closure
     {
-        return $this->service('mailerFactory', fn () => static fn (array $smtp): Mailer => new SmtpMailer(InstallConfig::fromArray(['smtp' => $smtp])));
+        return $this->service('mailerFactory', fn () => fn (array $smtp): Mailer => new SmtpMailer(
+            InstallConfig::fromArray(['smtp' => $smtp, 'app' => ['env' => $this->config->get('app.env')]]),
+            $this->dataDir() . '/mail',
+        ));
     }
 
     /** Sostituisce la fabbrica dei mailer di prova (test). @param Closure(array<string,mixed>):Mailer $factory */
