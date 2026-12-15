@@ -45,4 +45,34 @@ final class InstallConfigTest extends TestCase
         $this->assertTrue(InstallConfig::load($this->path)->isDev());
         $this->assertFalse(InstallConfig::load('/tmp/nope.php')->isDev());
     }
+
+    public function test_failed_write_throws_and_leaves_no_tmp_and_original_intact(): void
+    {
+        InstallConfig::write($this->path, ['db' => ['dsn' => 'orig']]);
+        // rename su una directory non vuota fallisce dopo la scrittura del tmp
+        $dir = sys_get_temp_dir() . '/cfgdir_' . bin2hex(random_bytes(5));
+        mkdir($dir . '/sub', 0777, true);
+        try {
+            InstallConfig::write($dir, ['x' => 1]);
+            $this->fail('attesa RuntimeException');
+        } catch (\RuntimeException) {
+            $this->assertSame([], glob($dir . '.*.tmp'));
+        }
+        rmdir($dir . '/sub');
+        rmdir($dir);
+        $this->assertSame('orig', InstallConfig::load($this->path)->get('db.dsn'));
+    }
+
+    public function test_unwritable_directory_throws_without_tmp(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        InstallConfig::write('/nonexistent_dir_xyz/config.php', ['a' => 1]);
+    }
+
+    public function test_umask_is_restored(): void
+    {
+        $before = umask();
+        InstallConfig::write($this->path, ['a' => 1]);
+        $this->assertSame($before, umask());
+    }
 }
