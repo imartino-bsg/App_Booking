@@ -56,7 +56,7 @@ L'unica finalità è permettere al Titolare di gestire le prenotazioni degli app
 - dati identificativi e di contatto dei clienti: nome, cognome, indirizzo email, numero di telefono, identificativo dell'account Google per chi accede con Google;
 - dati sugli appuntamenti: giorno, ora, servizi richiesti, operatore, eventuali note, storico delle prenotazioni e delle disdette;
 - data del consenso all'informativa privacy e richieste di cancellazione;
-- dati di accesso del personale del salone: email, password conservata in forma cifrata (hash), registro dei tentativi di accesso;
+- dati di accesso del personale del salone: email, password conservata in forma non reversibile (hash), registro dei tentativi di accesso;
 - dati tecnici: indirizzi IP nei registri del server, registro delle email inviate.
 
 Il Servizio non è pensato per trattare categorie particolari di dati (per esempio dati relativi alla salute). Il Titolare si impegna a non inserirli nelle note degli appuntamenti; se lo ritiene necessario, ne informa prima il Responsabile e valuta con lui e con il proprio consulente le misure aggiuntive.
@@ -96,7 +96,7 @@ Il Responsabile non trasferisce dati verso paesi fuori dallo Spazio economico eu
 Il Responsabile adotta misure tecniche e organizzative adeguate al rischio, come richiesto dall'articolo 32 del GDPR. In particolare, tenuto conto delle caratteristiche del Servizio:
 
 - **comunicazioni cifrate**: il Servizio è raggiungibile solo in HTTPS, con certificato SSL/TLS attivo sull'hosting; i trasferimenti di file verso l'hosting avvengono, quando il fornitore lo consente, con protocolli cifrati (FTPS o SFTP);
-- **accessi riservati**: l'area riservata è protetta da email e password personali, le password sono conservate solo in forma cifrata (hash), i tentativi di accesso ripetuti vengono bloccati temporaneamente; l'installatore usa un proprio account, distinto da quello del Titolare;
+- **accessi riservati**: l'area riservata è protetta da email e password personali, le password sono conservate solo in forma non reversibile (hash), i tentativi di accesso ripetuti vengono bloccati temporaneamente; l'installatore usa un proprio account, distinto da quello del Titolare;
 - **protezione dalle aggressioni più comuni**: protezione dei moduli contro le richieste inviate da altri siti (CSRF), interrogazioni al database parametrizzate contro le SQL injection, cartelle interne del programma e cartella dei dati non accessibili dal web;
 - **credenziali**: le password del database, della casella email e del progetto Google sono conservate solo nel file di configurazione sull'hosting del Titolare, con permessi ristretti, e non vengono trasmesse per email né conservate in documenti condivisi; il Responsabile conserva le proprie credenziali di accesso in modo sicuro (per esempio con un gestore di password);
 - **minimizzazione**: il Servizio raccoglie solo i dati necessari alle prenotazioni; i soli servizi esterni usati sono Google per l'accesso dei clienti e il server di posta del Titolare per le email; le pagine pubbliche non usano cookie di profilazione né strumenti di statistica di terze parti;

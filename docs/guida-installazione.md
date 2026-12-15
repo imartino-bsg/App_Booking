@@ -47,10 +47,10 @@ Per creare un sottodominio:
 
 ## 3. Certificato SSL gratuito
 
-L'SSL (Secure Sockets Layer, oggi più precisamente TLS) è il certificato che fa comparire il lucchetto nel browser e l'indirizzo che inizia con `https://`. Il programma funziona **solo in HTTPS**: il file `.htaccess` incluso nel pacchetto reindirizza in automatico ogni visita in chiaro verso la versione sicura, e i cookie dell'area riservata viaggiano solo su connessioni cifrate. Per questo il certificato va attivato **prima** di avviare la procedura guidata.
+L'SSL (Secure Sockets Layer, oggi più precisamente TLS) è il certificato che fa comparire il lucchetto nel browser e l'indirizzo che inizia con `https://`. Il programma funziona **solo in HTTPS** (HyperText Transfer Protocol Secure, la versione cifrata del protocollo con cui il browser scarica le pagine): il file `.htaccess` incluso nel pacchetto reindirizza in automatico ogni visita in chiaro verso la versione sicura, e i cookie dell'area riservata viaggiano solo su connessioni cifrate. Per questo il certificato va attivato **prima** di avviare la procedura guidata.
 
 1. **Hostinger**: nel pannello apri "Sicurezza › SSL" (o la scheda del sito) e installa il certificato gratuito sul dominio e, se c'è, sul sottodominio. Di solito è già attivo dopo l'acquisto.
-2. **Aruba**: nel pannello di controllo dell'hosting cerca la voce "Certificati SSL" e attiva il certificato gratuito (DV) per il dominio. Su alcuni piani va richiesto esplicitamente e l'emissione può richiedere qualche ora.
+2. **Aruba**: nel pannello di controllo dell'hosting cerca la voce "Certificati SSL" e attiva il certificato gratuito DV (Domain Validation, cioè a convalida del solo dominio: è il tipo gratuito e basta per questo uso) per il dominio. Su alcuni piani va richiesto esplicitamente e l'emissione può richiedere qualche ora.
 3. Verifica aprendo `https://` seguito dal tuo indirizzo: il browser deve mostrare il lucchetto senza avvisi.
 
 Se il certificato copre solo `www.salonerosa.it` e non `salonerosa.it` (o viceversa), usa nella procedura guidata la forma coperta dal certificato.
@@ -81,14 +81,16 @@ Il pacchetto zip contiene tutti i file del programma direttamente alla sua radic
 **Con un programma FTP**:
 
 1. Estrai lo zip sul tuo computer.
-2. Collegati all'hosting con i dati FTP mostrati nel pannello (server, utente, password; preferisci la connessione cifrata FTPS o SFTP, se disponibile).
+2. Collegati all'hosting con i dati FTP mostrati nel pannello (server, utente, password; preferisci la connessione cifrata FTPS (FTP protetto da SSL/TLS) o SFTP (SSH File Transfer Protocol, il trasferimento file su connessione SSH, Secure Shell), se disponibile).
 3. Carica tutto il contenuto della cartella estratta nella cartella del sito, compreso il file nascosto `.htaccess`.
+
+> **Attenzione: avvia la procedura guidata subito dopo il caricamento.** Finché l'installazione non è completata, chiunque apra l'indirizzo del sito può avviare la procedura guidata `/install` e configurare il programma al posto tuo. Appena finito il caricamento passa al capitolo 6 senza pause: tieni a portata di mano i dati del database (capitolo 4), della casella email (capitolo 8) e, se già pronti, di Google (capitolo 7). Se devi interrompere, non lasciare i file sull'hosting: cancellali e ricaricali quando sei pronto a completare l'installazione.
 
 La cartella `data/` deve essere scrivibile dal programma: lì vengono salvati la configurazione, i loghi, le foto e il file che coordina i promemoria. Su quasi tutti gli hosting i permessi predefiniti vanno bene; se la procedura guidata segnala il contrario, imposta la cartella a 755 (o 775) dal file manager o dal programma FTP. La cartella contiene un proprio `.htaccess` che impedisce di aprirne i file dal browser: non cancellarlo.
 
 ## 6. Procedura guidata `/install`
 
-Apri nel browser l'indirizzo del sito seguito da `/install` (per esempio `https://www.salonerosa.it/install`). Visitando un qualunque altro indirizzo del sito prima dell'installazione si viene comunque portati lì. I dati inseriti restano memorizzati nel browser fino alla fine, e si può tornare ai passi già completati cliccandone il nome in alto. La configurazione viene scritta solo all'ultimo passo.
+Apri nel browser l'indirizzo del sito seguito da `/install` (per esempio `https://www.salonerosa.it/install`). Visitando un qualunque altro indirizzo del sito prima dell'installazione si viene comunque portati lì. I dati inseriti sono conservati sul server, nella sessione di lavoro, fino alla fine della procedura (non nel browser, che tiene solo il cookie tecnico della sessione), e si può tornare ai passi già completati cliccandone il nome in alto. La configurazione viene scritta solo all'ultimo passo.
 
 1. **Requisiti del server.** Il programma controlla la versione di PHP (almeno 8.1), le estensioni `pdo_mysql`, `openssl`, `mbstring`, `curl` e `fileinfo`, che la cartella `data/` sia scrivibile e che la riscrittura degli indirizzi (il modulo `mod_rewrite` del server web) funzioni. Ogni punto mancante è segnato in rosso con l'indicazione su cosa fare; il pulsante «Avanti» compare solo quando è tutto a posto. Versione di PHP ed estensioni si scelgono nel pannello (Hostinger: "Avanzate › Configurazione PHP"; Aruba: "Versione PHP" nel pannello dell'hosting).
 2. **Database.** Inserisci i quattro dati annotati al capitolo 4. Al clic su «Avanti» il programma prova a collegarsi; se non ci riesce mostra il messaggio «Connessione al database non riuscita» seguito dalla spiegazione tecnica (per esempio «Access denied», che indica utente o password sbagliati). Se la connessione riesce, crea subito le tabelle.
@@ -119,7 +121,7 @@ I clienti prenotano entrando con il proprio account Google; il programma conserv
 4. Negli **ambiti** (scope) aggiungi soltanto `openid`, `email` e `profile`. Non serve altro: sono ambiti "non sensibili" e non richiedono la verifica di Google.
 5. Apri "API e servizi › Credenziali" (o "Google Auth Platform › Client"), scegli «Crea credenziali › ID client OAuth» e come tipo di applicazione **Applicazione web**.
    - Nome: per esempio "Sito prenotazioni".
-   - **URI di reindirizzamento autorizzati**: incolla l'indirizzo mostrato al passo 6 della procedura guidata, cioè l'indirizzo del sito seguito da `/auth/google/callback` (per esempio `https://www.salonerosa.it/auth/google/callback`). Deve coincidere esattamente, `https` e `www` compresi.
+   - **URI di reindirizzamento autorizzati** (URI, Uniform Resource Identifier: qui significa semplicemente l'indirizzo web a cui Google rimanda il cliente dopo l'accesso): incolla l'indirizzo mostrato al passo 6 della procedura guidata, cioè l'indirizzo del sito seguito da `/auth/google/callback` (per esempio `https://www.salonerosa.it/auth/google/callback`). Deve coincidere esattamente, `https` e `www` compresi.
 6. Salva: Google mostra il **client ID** e il **client secret**. Copiali nel passo 6 della procedura guidata (o nella sezione tecnica). Il client secret è una password: non inviarlo per email e non lasciarlo in documenti condivisi.
 7. Torna alla schermata di consenso (o "Pubblico") e clicca **Pubblica app** per passare dallo stato "Test" a "In produzione". Finché l'app è in test possono accedere solo gli account aggiunti a mano come tester; dopo la pubblicazione chiunque abbia un account Google può prenotare.
 
@@ -129,7 +131,7 @@ Prova subito: apri il sito da un telefono, inizia una prenotazione e accedi con 
 
 Conferme, promemoria e avvisi partono dalla casella email del salone tramite SMTP (Simple Mail Transfer Protocol, il protocollo con cui i programmi inviano la posta). Conviene creare una casella sul dominio del salone, per esempio `prenotazioni@salonerosa.it` o `info@salonerosa.it`: le email arrivano più facilmente in posta in arrivo e non nello spam, e il cliente riconosce subito il mittente.
 
-1. Crea la casella dal pannello (Hostinger: "Email"; Aruba: "Gestione email" / "Caselle PEO"), intestata al salone, con una password lunga.
+1. Crea la casella dal pannello (Hostinger: "Email"; Aruba: "Gestione email" / "Caselle PEO", dove PEO sta per Posta Elettronica Ordinaria, la normale casella email da non confondere con la PEC, Posta Elettronica Certificata), intestata al salone, con una password lunga.
 2. Inserisci nella procedura guidata (passo 5) i parametri del fornitore. Questi sono i valori tipici, **da verificare nel pannello** perché i fornitori a volte li cambiano:
 
 | | Aruba | Hostinger |
