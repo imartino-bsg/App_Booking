@@ -1,0 +1,386 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration\Booking;
+
+use App\Availability\AvailabilityCalculator;
+use App\Booking\AppointmentRepository;
+use App\Booking\BookingRequest;
+use App\Booking\BookingService;
+use App\Booking\CancellationTooLate;
+use App\Booking\ManualAppointment;
+use App\Booking\NotFound;
+use App\Booking\OverlapConflict;
+use App\Booking\SlotUnavailable;
+use App\Catalog\Operator;
+use App\Catalog\OperatorRepository;
+use App\Catalog\Service;
+use App\Catalog\ServiceRepository;
+use App\Catalog\WeeklyRange;
+use App\Config\Settings;
+use App\Customers\Customer;
+use App\Customers\CustomerRepository;
+use App\Notify\Kind;
+use App\Schedule\DayContextLoader;
+use App\Schedule\ScheduleRepository;
+use DateTimeImmutable;
+use DateTimeZone;
+use InvalidArgumentException;
+use Tests\Support\DbTestCase;
+use Tests\Support\FixedClock;
+use Tests\Support\SpyNotifier;
+
+final class BookingServiceTest extends DbTestCase
+{
+    private BookingService $svc;
+    private SpyNotifier $spy;
+    private AppointmentRepository $appointments;
+    private CustomerRepository $customers;
+    private DateTimeImmutable $now;
+    private int $taglio;
+    private int $colore;
+    private int $piega;
+    private int $giulia;
+    private int $marco;
+    private Customer $cliente;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->now = (new FixedClock('2026-12-15 08:00'))->now();
+        $this->spy = new SpyNotifier();
+        $services = new ServiceRepository(self::$db);
+        $operators = new OperatorRepository(self::$db);
+        $schedule = new ScheduleRepository(self::$db);
+        $this->appointments = new AppointmentRepository(self::$db);
+        $this->customers = new CustomerRepository(self::$db);
+        $settings = new Settings(self::$db);
+        $this->svc = new BookingService(
+            self::$db,
+            $services,
+            $operators,
+            new DayContextLoader($operators, $schedule, $this->appointments, 'Europe/Rome'),
+            $this->appointments,
+            $this->customers,
+            new AvailabilityCalculator(),
+            $settings,
+            $this->spy
+        );
+
+        $this->taglio = $services->save(new Service(null, 'Donna', 'Taglio donna', 45, 2500, true, 1));
+        $this->colore = $services->save(new Service(null, 'Donna', 'Colore', 90, 5000, true, 2));
+        $this->piega = $services->save(new Service(null, 'Donna', 'Piega', 30, 1800, true, 3));
+        $this->giulia = $operators->save(new Operator(null, 'Giulia', null, true, 1, [$this->taglio, $this->colore, $this->piega]));
+        $this->marco = $operators->save(new Operator(null, 'Marco', null, true, 2, [$this->taglio]));
+        $hours = [];
+        for ($d = 2; $d <= 6; $d++) {
+            $hours[] = new WeeklyRange($d, '09:00', '19:00');
+        }
+        $schedule->saveOpeningHours($hours);
+        $operators->saveShifts($this->giulia, $hours);
+        $operators->saveShifts($this->marco, $hours);
+
+        $id = $this->customers->create(new Customer(null, 'Anna Bianchi', 'anna@example.com', '+393331234567', 'sub-1', $this->now));
+        $this->cliente = $this->customers->findById($id);
+    }
+
+    private function dt(string $s): DateTimeImmutable
+    {
+        return new DateTimeImmutable($s, new DateTimeZone('Europe/Rome'));
+    }
+
+    private function online(array $services, ?int $op, string $start, ?DateTimeImmutable $now = null): \App\Booking\Appointment
+    {
+        return $this->svc->bookOnline(new BookingRequest($services, $op, $this->dt($start)), $this->cliente, $now ?? $this->now);
+    }
+
+    private function manual(int $op, string $start, array $services = [], ?int $override = null, string $name = 'Sig.ra Rossi', ?string $phone = null, ?string $email = null): ManualAppointment
+    {
+        return new ManualAppointment($op, $services ?: [$this->taglio], $this->dt($start), $override, $name, $phone, $email, false, null);
+    }
+
+    public function test_book_online_sums_durations_and_snapshots_services(): void
+    {
+        $a = $this->online([$this->taglio, $this->piega], $this->giulia, '2026-12-16 10:00');
+        $this->assertSame('11:15', $a->end->format('H:i'));
+        $this->assertSame(['Taglio donna', 'Piega'], array_map(fn ($s) => $s->name, $a->services));
+        $this->assertSame('web', $a->source);
+        $this->assertSame('confirmed', $a->status);
+        $this->assertTrue($a->sendEmails);
+        $this->assertSame($this->cliente->id, $a->customerId);
+        $this->assertSame('Anna Bianchi', $a->customerName);
+        $this->assertSame('+393331234567', $a->customerPhone);
+        $this->assertSame([Kind::BookingConfirmed, Kind::SalonNewBooking], $this->spy->kinds());
+        $this->assertSame('2026-12-15 08:00:00', self::$db->value('SELECT created_at FROM appointments WHERE id = ?', [$a->id]));
+        $this->assertEquals($a, $this->appointments->findById($a->id));
+    }
+
+    public function test_service_snapshot_survives_service_rename(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        self::$db->update('services', ['name' => 'Altro nome', 'active' => 0], ['id' => $this->taglio]);
+        $this->assertSame('Taglio donna', $this->appointments->findById($a->id)->services[0]->name);
+    }
+
+    public function test_book_online_rejects_taken_slot(): void
+    {
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        try {
+            $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+            $this->fail('Atteso SlotUnavailable');
+        } catch (SlotUnavailable) {
+            $this->assertSame([], $this->spy->kinds());
+        }
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+    }
+
+    public function test_book_online_rejects_start_off_grid_or_outside_hours(): void
+    {
+        $this->expectException(SlotUnavailable::class);
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 10:07');
+    }
+
+    public function test_book_online_without_preference_picks_operator(): void
+    {
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 15:00');
+        $a = $this->online([$this->taglio], null, '2026-12-16 10:00');
+        $this->assertSame($this->marco, $a->operatorId);
+    }
+
+    public function test_book_online_without_preference_when_only_one_free(): void
+    {
+        $this->online([$this->taglio], $this->marco, '2026-12-16 10:00');
+        $a = $this->online([$this->taglio], null, '2026-12-16 10:00');
+        $this->assertSame($this->giulia, $a->operatorId);
+    }
+
+    public function test_book_online_rejects_operator_not_capable(): void
+    {
+        $this->expectException(SlotUnavailable::class);
+        $this->online([$this->colore], $this->marco, '2026-12-16 10:00');
+    }
+
+    public function test_book_online_rejects_inactive_operator(): void
+    {
+        self::$db->update('operators', ['active' => 0], ['id' => $this->marco]);
+        $this->expectException(SlotUnavailable::class);
+        $this->online([$this->taglio], $this->marco, '2026-12-16 10:00');
+    }
+
+    public function test_book_online_rejects_inactive_service(): void
+    {
+        self::$db->update('services', ['active' => 0], ['id' => $this->taglio]);
+        $this->expectException(SlotUnavailable::class);
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+    }
+
+    public function test_book_online_respects_min_notice(): void
+    {
+        $this->expectException(SlotUnavailable::class);
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00', $this->dt('2026-12-16 09:30'));
+    }
+
+    public function test_book_online_rejects_empty_service_list(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->online([], null, '2026-12-16 10:00');
+    }
+
+    public function test_book_online_rejects_unknown_service(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->online([9999], null, '2026-12-16 10:00');
+    }
+
+    public function test_cancelled_appointment_frees_the_slot(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->svc->cancelBySalon($a->id, $this->now);
+        $b = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->assertNotSame($a->id, $b->id);
+    }
+
+    public function test_manual_overlap_requires_force(): void
+    {
+        $web = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        try {
+            $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:30'), false);
+            $this->fail('Atteso OverlapConflict');
+        } catch (OverlapConflict $e) {
+            $this->assertSame($web->id, $e->conflicts[0]->id);
+        }
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+        $forced = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:30'), true);
+        $this->assertSame('manual', $forced->source);
+        $this->assertSame(2, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+    }
+
+    public function test_manual_adjacent_appointment_is_not_a_conflict(): void
+    {
+        $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:45'), false);
+        $this->assertSame('10:45', $a->start->format('H:i'));
+    }
+
+    public function test_manual_duration_override(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', [], 60), false);
+        $this->assertSame('11:00', $a->end->format('H:i'));
+    }
+
+    public function test_manual_with_name_only(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00'), false);
+        $this->assertNull($a->customerId);
+        $this->assertSame('Sig.ra Rossi', $a->customerName);
+        $this->assertNull($a->customerPhone);
+        $this->assertSame([], $this->spy->kinds());
+    }
+
+    public function test_manual_links_existing_customer_by_phone_in_any_format(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', [], null, 'Anna B.', '333 123 4567'), false);
+        $this->assertSame($this->cliente->id, $a->customerId);
+        $this->assertSame('+393331234567', $a->customerPhone);
+        $this->assertSame('Anna B.', $a->customerName);
+    }
+
+    public function test_manual_creates_customer_from_phone(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', [], null, 'Luca', '3339998888'), false);
+        $this->assertNotNull($a->customerId);
+        $this->assertSame('+393339998888', $this->customers->findById($a->customerId)->phone);
+    }
+
+    public function test_manual_ignores_unparseable_phone(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', [], null, 'Luca', 'abc'), false);
+        $this->assertNull($a->customerId);
+        $this->assertNull($a->customerPhone);
+    }
+
+    public function test_manual_rejects_empty_services_and_unknown_operator(): void
+    {
+        try {
+            $this->svc->createManual(new ManualAppointment($this->giulia, [], $this->dt('2026-12-16 10:00'), 30, 'X', null, null, false, null), false);
+            $this->fail('Atteso InvalidArgumentException');
+        } catch (InvalidArgumentException) {
+        }
+        $this->expectException(InvalidArgumentException::class);
+        $this->svc->createManual($this->manual(9999, '2026-12-16 10:00'), false);
+    }
+
+    public function test_customer_cancel_before_deadline(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->dt('2026-12-15 10:00'));
+        $this->assertSame('cancelled', $this->appointments->findById($a->id)->status);
+        $this->assertSame('2026-12-15 10:00:00', self::$db->value('SELECT cancelled_at FROM appointments WHERE id = ?', [$a->id]));
+        $this->assertSame([Kind::CancelledByCustomer, Kind::SalonCancellation], $this->spy->kinds());
+    }
+
+    public function test_customer_cancel_exactly_at_deadline_is_allowed(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->dt('2026-12-15 10:00'));
+        $this->assertSame('cancelled', $this->appointments->findById($a->id)->status);
+    }
+
+    public function test_customer_cancel_after_deadline_throws(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        try {
+            $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->dt('2026-12-15 11:00'));
+            $this->fail('Atteso CancellationTooLate');
+        } catch (CancellationTooLate) {
+            $this->assertSame('confirmed', $this->appointments->findById($a->id)->status);
+            $this->assertSame([], $this->spy->kinds());
+        }
+    }
+
+    public function test_customer_cannot_cancel_others_appointment(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->expectException(NotFound::class);
+        $this->svc->cancelByCustomer($a->id, $this->cliente->id + 1, $this->now);
+    }
+
+    public function test_customer_cannot_cancel_twice_or_unknown(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->now);
+        try {
+            $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->now);
+            $this->fail('Atteso NotFound');
+        } catch (NotFound) {
+        }
+        $this->expectException(NotFound::class);
+        $this->svc->cancelByCustomer(9999, $this->cliente->id, $this->now);
+    }
+
+    public function test_salon_update_and_cancel_notify_customer(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:00', [$this->taglio, $this->piega], null, 'Anna Bianchi', '3331234567'), false);
+        $this->assertSame($this->marco, $u->operatorId);
+        $this->assertSame('14:00', $u->start->format('H:i'));
+        $this->assertSame('15:15', $u->end->format('H:i'));
+        $this->assertCount(2, $u->services);
+        $this->assertSame($this->cliente->id, $u->customerId);
+        $this->svc->cancelBySalon($a->id, $this->now);
+        $this->assertSame([Kind::ChangedBySalon, Kind::CancelledBySalon], $this->spy->kinds());
+        $this->assertSame('cancelled', $this->appointments->findById($a->id)->status);
+    }
+
+    public function test_salon_update_excludes_itself_from_overlap_but_not_others(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $b = $this->online([$this->taglio], $this->giulia, '2026-12-16 11:00');
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:15'), false);
+        $this->assertSame('10:15', $u->start->format('H:i'));
+        try {
+            $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:45'), false);
+            $this->fail('Atteso OverlapConflict');
+        } catch (OverlapConflict $e) {
+            $this->assertSame([$b->id], array_map(fn ($x) => $x->id, $e->conflicts));
+        }
+    }
+
+    public function test_salon_update_and_cancel_unknown_or_cancelled_throw_not_found(): void
+    {
+        try {
+            $this->svc->updateBySalon(9999, $this->manual($this->giulia, '2026-12-16 10:00'), false);
+            $this->fail('Atteso NotFound');
+        } catch (NotFound) {
+        }
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->svc->cancelBySalon($a->id, $this->now);
+        $this->expectException(NotFound::class);
+        $this->svc->cancelBySalon($a->id, $this->now);
+    }
+
+    public function test_repository_queries(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $b = $this->online([$this->taglio], $this->giulia, '2026-12-17 09:00');
+        $c = $this->online([$this->taglio], $this->marco, '2026-12-16 09:00');
+        $x = $this->online([$this->taglio], $this->marco, '2026-12-16 12:00');
+        $this->svc->cancelBySalon($x->id, $this->now);
+
+        $day = $this->appointments->forDay($this->dt('2026-12-16 15:00'));
+        $this->assertSame([$c->id, $a->id], array_map(fn ($p) => $p->id, $day));
+
+        $up = $this->appointments->upcomingForCustomer($this->cliente->id, $this->dt('2026-12-16 10:00'));
+        $this->assertSame([$a->id, $b->id], array_map(fn ($p) => $p->id, $up));
+        $up = $this->appointments->upcomingForCustomer($this->cliente->id, $this->dt('2026-12-16 10:01'));
+        $this->assertSame([$b->id], array_map(fn ($p) => $p->id, $up));
+
+        $due = $this->appointments->dueForReminder($this->dt('2026-12-16 09:30'), $this->dt('2026-12-16 10:30'));
+        $this->assertSame([$a->id], array_map(fn ($p) => $p->id, $due));
+    }
+}

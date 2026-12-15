@@ -75,4 +75,19 @@ final class AppTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $app->db();
     }
+
+    public function test_constructor_sets_default_timezone_from_config(): void
+    {
+        $previous = date_default_timezone_get();
+        try {
+            InstallConfig::write($this->path, ['app' => ['timezone' => 'America/New_York']]);
+            new App(InstallConfig::load($this->path));
+            $this->assertSame('America/New_York', date_default_timezone_get());
+
+            new App(InstallConfig::load('/tmp/nope.php'));
+            $this->assertSame('Europe/Rome', date_default_timezone_get());
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
 }

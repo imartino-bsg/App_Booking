@@ -22,6 +22,7 @@ final class App
         private readonly InstallConfig $config,
         private readonly string $root = __DIR__ . '/..',
     ) {
+        date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Rome'));
         $this->basePath = Request::basePath((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
         $this->view = new View($this->root . '/templates', ['basePath' => $this->basePath]);
         $this->router = new Router();

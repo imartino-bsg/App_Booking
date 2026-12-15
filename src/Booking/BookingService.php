@@ -1,0 +1,327 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Booking;
+
+use App\Availability\AvailabilityCalculator;
+use App\Availability\Rules;
+use App\Availability\Slot;
+use App\Availability\TimeRange;
+use App\Catalog\OperatorRepository;
+use App\Catalog\Service;
+use App\Catalog\ServiceRepository;
+use App\Config\Settings;
+use App\Customers\Customer;
+use App\Customers\CustomerRepository;
+use App\Customers\PhoneNumber;
+use App\Db\Database;
+use App\Notify\Kind;
+use App\Notify\Notifier;
+use App\Schedule\DayContextLoader;
+use DateTimeImmutable;
+use InvalidArgumentException;
+
+/**
+ * Nucleo delle prenotazioni. Ogni scrittura apre l'unica transazione (Database::transaction non è annidabile)
+ * e prende prima il blocco sulle righe degli operatori; le notifiche partono solo dopo il commit.
+ */
+final class BookingService
+{
+    private const FORMAT = 'Y-m-d H:i:s';
+
+    public function __construct(
+        private Database $db,
+        private ServiceRepository $services,
+        private OperatorRepository $operators,
+        private DayContextLoader $loader,
+        private AppointmentRepository $appointments,
+        private CustomerRepository $customers,
+        private AvailabilityCalculator $calculator,
+        private Settings $settings,
+        private Notifier $notifier,
+    ) {
+    }
+
+    /** @throws SlotUnavailable */
+    public function bookOnline(BookingRequest $r, Customer $c, DateTimeImmutable $now): Appointment
+    {
+        $serviceIds = $this->cleanServiceIds($r->serviceIds);
+        $found = $this->services->findByIds($serviceIds);
+        $this->assertAllFound($serviceIds, $found);
+        foreach ($found as $s) {
+            if (!$s->active) {
+                throw new SlotUnavailable();
+            }
+        }
+
+        $candidates = array_map(
+            static fn ($o) => $o->id,
+            array_filter(
+                $this->operators->findCapableOf($serviceIds),
+                static fn ($o) => $r->operatorId === null || $o->id === $r->operatorId
+            )
+        );
+        if ($candidates === []) {
+            throw new SlotUnavailable();
+        }
+
+        $duration = array_sum(array_map(static fn (Service $s) => $s->durationMinutes, $found));
+        $rules = Rules::fromSettings($this->settings);
+
+        $appointment = $this->db->transaction(function () use ($r, $c, $now, $serviceIds, $found, $candidates, $duration, $rules): Appointment {
+            $this->lockOperators($candidates);
+            $day = $this->loader->load($r->start, $candidates);
+            $slot = $this->findSlot($this->calculator->slotsFor($day, $duration, $rules, $now), $r->start);
+            if ($slot === null || ($r->operatorId !== null && !in_array($r->operatorId, $slot->operatorIds, true))) {
+                throw new SlotUnavailable();
+            }
+            $operatorId = $r->operatorId ?? $this->calculator->pickOperator($slot, $day);
+
+            $id = $this->appointments->insert([
+                'operator_id' => $operatorId,
+                'customer_id' => $c->id,
+                'customer_name' => $c->name,
+                'customer_phone' => $c->phone,
+                'customer_email' => $c->email,
+                'start_at' => $slot->start->format(self::FORMAT),
+                'end_at' => $slot->end->format(self::FORMAT),
+                'source' => 'web',
+                'status' => 'confirmed',
+                'send_emails' => 1,
+                'notes' => null,
+                'created_at' => $now->format(self::FORMAT),
+            ], $this->serviceRows($serviceIds, $found));
+
+            return $this->appointments->findById($id);
+        });
+
+        $this->notifier->notify(Kind::BookingConfirmed, $appointment);
+        $this->notifier->notify(Kind::SalonNewBooking, $appointment);
+
+        return $appointment;
+    }
+
+    /** @throws OverlapConflict */
+    public function createManual(ManualAppointment $m, bool $force): Appointment
+    {
+        $prepared = $this->prepareManual($m);
+
+        return $this->db->transaction(function () use ($m, $force, $prepared): Appointment {
+            $this->lockOperators([$m->operatorId]);
+            $range = $this->assertNoConflict($m, null, $force, $prepared['minutes']);
+            $customer = $this->customers->findOrCreateManual($m->customerName, $prepared['phone'], $this->emailOrNull($m));
+
+            $id = $this->appointments->insert(
+                $this->manualRow($m, $range, $customer, $prepared['phone']) + [
+                    'source' => 'manual',
+                    'status' => 'confirmed',
+                    'created_at' => (new DateTimeImmutable('now', $m->start->getTimezone()))->format(self::FORMAT),
+                ],
+                $prepared['rows']
+            );
+
+            return $this->appointments->findById($id);
+        });
+    }
+
+    /** @throws NotFound|OverlapConflict */
+    public function updateBySalon(int $id, ManualAppointment $m, bool $force): Appointment
+    {
+        $prepared = $this->prepareManual($m);
+
+        $appointment = $this->db->transaction(function () use ($id, $m, $force, $prepared): Appointment {
+            $this->lockOperators([$m->operatorId]);
+            $this->requireConfirmed($id);
+            $range = $this->assertNoConflict($m, $id, $force, $prepared['minutes']);
+            $customer = $this->customers->findOrCreateManual($m->customerName, $prepared['phone'], $this->emailOrNull($m));
+
+            $this->appointments->update($id, $this->manualRow($m, $range, $customer, $prepared['phone']), $prepared['rows']);
+
+            return $this->appointments->findById($id);
+        });
+
+        $this->notifier->notify(Kind::ChangedBySalon, $appointment);
+
+        return $appointment;
+    }
+
+    /** @throws NotFound */
+    public function cancelBySalon(int $id, DateTimeImmutable $now): void
+    {
+        $appointment = $this->cancelLocked($id, $now, null);
+        $this->notifier->notify(Kind::CancelledBySalon, $appointment);
+    }
+
+    /** @throws NotFound|CancellationTooLate */
+    public function cancelByCustomer(int $id, int $customerId, DateTimeImmutable $now): void
+    {
+        $appointment = $this->cancelLocked($id, $now, $customerId);
+        $this->notifier->notify(Kind::CancelledByCustomer, $appointment);
+        $this->notifier->notify(Kind::SalonCancellation, $appointment);
+    }
+
+    /** Annulla in transazione, con il blocco sull'operatore; $customerId non null = disdetta del cliente. */
+    private function cancelLocked(int $id, DateTimeImmutable $now, ?int $customerId): Appointment
+    {
+        $existing = $this->appointments->findById($id);
+        if ($existing === null) {
+            throw new NotFound();
+        }
+
+        return $this->db->transaction(function () use ($id, $now, $customerId, $existing): Appointment {
+            $this->lockOperators([$existing->operatorId]);
+            $current = $this->requireConfirmed($id);
+            if ($customerId !== null) {
+                if ($current->customerId !== $customerId) {
+                    throw new NotFound();
+                }
+                $hours = $this->settings->int('cancel_deadline_hours');
+                if ($current->start < $now->modify('+' . $hours . ' hours')) {
+                    throw new CancellationTooLate();
+                }
+            }
+            $this->appointments->cancel($id, $now);
+
+            return $this->appointments->findById($id);
+        });
+    }
+
+    private function requireConfirmed(int $id): Appointment
+    {
+        $a = $this->appointments->findById($id);
+        if ($a === null || $a->status !== 'confirmed') {
+            throw new NotFound();
+        }
+
+        return $a;
+    }
+
+    /**
+     * Valida e prepara servizi, durata e telefono di un appuntamento manuale.
+     * @return array{rows: array, minutes: int, phone: ?string}
+     */
+    private function prepareManual(ManualAppointment $m): array
+    {
+        $serviceIds = $this->cleanServiceIds($m->serviceIds);
+        $found = $this->services->findByIds($serviceIds);
+        $this->assertAllFound($serviceIds, $found);
+        if ($this->operators->findById($m->operatorId) === null) {
+            throw new InvalidArgumentException('Operatore inesistente.');
+        }
+        $minutes = $m->durationOverride ?? array_sum(array_map(static fn (Service $s) => $s->durationMinutes, $found));
+        if ($minutes <= 0) {
+            throw new InvalidArgumentException('La durata deve essere positiva.');
+        }
+
+        return [
+            'rows' => $this->serviceRows($serviceIds, $found),
+            'minutes' => $minutes,
+            'phone' => $m->phone === null ? null : PhoneNumber::normalize($m->phone),
+        ];
+    }
+
+    /** @throws OverlapConflict */
+    private function assertNoConflict(ManualAppointment $m, ?int $excludeId, bool $force, int $minutes): TimeRange
+    {
+        $range = new TimeRange($m->start, $m->start->modify('+' . $minutes . ' minutes'));
+        if (!$force) {
+            $conflicts = $this->appointments->overlapping($m->operatorId, $range, $excludeId);
+            if ($conflicts !== []) {
+                throw new OverlapConflict($conflicts);
+            }
+        }
+
+        return $range;
+    }
+
+    /** @return array<string, mixed> */
+    private function manualRow(ManualAppointment $m, TimeRange $range, ?Customer $customer, ?string $phone): array
+    {
+        return [
+            'operator_id' => $m->operatorId,
+            'customer_id' => $customer?->id,
+            'customer_name' => $m->customerName,
+            'customer_phone' => $phone,
+            'customer_email' => $this->emailOrNull($m),
+            'start_at' => $range->start->format(self::FORMAT),
+            'end_at' => $range->end->format(self::FORMAT),
+            'send_emails' => $m->sendEmails ? 1 : 0,
+            'notes' => $m->notes,
+        ];
+    }
+
+    private function emailOrNull(ManualAppointment $m): ?string
+    {
+        $email = $m->email === null ? '' : trim($m->email);
+
+        return $email === '' ? null : $email;
+    }
+
+    /**
+     * @param array<int> $ids
+     * @return list<int>
+     */
+    private function cleanServiceIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            throw new InvalidArgumentException('Serve almeno un servizio.');
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param array<int> $ids
+     * @param array<int, Service> $found
+     */
+    private function assertAllFound(array $ids, array $found): void
+    {
+        foreach ($ids as $id) {
+            if (!isset($found[$id])) {
+                throw new InvalidArgumentException("Servizio inesistente: $id");
+            }
+        }
+    }
+
+    /**
+     * Righe di appointment_services nell'ordine richiesto.
+     * @param array<int> $ids
+     * @param array<int, Service> $found
+     */
+    private function serviceRows(array $ids, array $found): array
+    {
+        return array_map(static fn (int $id) => [
+            'service_id' => $id,
+            'name' => $found[$id]->name,
+            'duration_min' => $found[$id]->durationMinutes,
+            'price_from_cents' => $found[$id]->priceFromCents,
+        ], $ids);
+    }
+
+    /** @param array<Slot> $slots */
+    private function findSlot(array $slots, DateTimeImmutable $start): ?Slot
+    {
+        foreach ($slots as $slot) {
+            if ($slot->start->getTimestamp() === $start->getTimestamp()) {
+                return $slot;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Deve essere la prima lettura della transazione: le letture successive vedono tutto ciò che
+     * chi teneva il blocco ha già confermato.
+     * @param array<int> $operatorIds
+     */
+    private function lockOperators(array $operatorIds): void
+    {
+        $ids = array_values(array_unique(array_map('intval', $operatorIds)));
+        sort($ids);
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        $this->db->all("SELECT id FROM operators WHERE id IN ($in) ORDER BY id FOR UPDATE", $ids);
+    }
+}
