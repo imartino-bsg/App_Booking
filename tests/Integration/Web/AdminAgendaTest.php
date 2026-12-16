@@ -305,6 +305,27 @@ final class AdminAgendaTest extends WebTestCase
         $this->assertNull($ok['phone']);
     }
 
+    public function test_create_rejects_inactive_service_and_operator_but_update_keeps_existing_ones(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $id = $this->insertAppointment(self::DAY . ' 10:00', source: 'manual', operatorId: $this->ids['marco']);
+        $this->app()->services()->setActive($this->ids['taglio'], false);
+        $this->app()->operators()->setActive($this->ids['marco'], false);
+
+        $errors = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody()), 422)['errors'];
+        $this->assertSame('Servizio non più disponibile.', $errors['serviceIds']);
+        $errors = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody([
+            'operatorId' => $this->ids['marco'], 'serviceIds' => [$this->ids['piega']],
+        ])), 422)['errors'];
+        $this->assertSame('Operatore non più attivo.', $errors['operatorId']);
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+
+        $updated = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody([
+            'operatorId' => $this->ids['marco'], 'time' => '11:00', 'customerName' => 'Anna Rossi',
+        ])), 200);
+        $this->assertSame('11:00', $updated['start']);
+    }
+
     public function test_create_without_csrf_is_forbidden(): void
     {
         $this->loginAdmin(Role::Owner);

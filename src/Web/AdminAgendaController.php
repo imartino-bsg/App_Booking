@@ -169,11 +169,12 @@ final class AdminAgendaController
             return self::notFound();
         }
         $body = $r->json();
-        if ($this->appointments->findById($id)?->source === 'web') {
+        $existing = $this->appointments->findById($id);
+        if ($existing?->source === 'web') {
             // U1: telefono ed email di una prenotazione online non si modificano (BookingService li ignora comunque).
             unset($body['phone'], $body['email']);
         }
-        $input = $this->input()->appointment($body);
+        $input = $this->input()->appointment($body, $existing);
         if ($input['errors'] !== []) {
             return self::invalid($input['errors']);
         }

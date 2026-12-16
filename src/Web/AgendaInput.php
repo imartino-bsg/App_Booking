@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Web;
 
+use App\Booking\Appointment;
+use App\Booking\AppointmentService;
 use App\Booking\ManualAppointment;
 use App\Catalog\OperatorRepository;
 use App\Catalog\ServiceRepository;
@@ -31,23 +33,35 @@ final class AgendaInput
     }
 
     /**
+     * Servizi e operatori disattivati non si usano per un nuovo appuntamento; in modifica restano validi quelli già
+     * presenti in $existing.
      * @param array<string,mixed> $in
      * @return array{appointment: ?ManualAppointment, force: bool, errors: array<string,string>}
      */
-    public function appointment(array $in): array
+    public function appointment(array $in, ?Appointment $existing = null): array
     {
         $errors = [];
 
         $operatorId = $this->operatorId($in['operatorId'] ?? null);
         if ($operatorId === null) {
             $errors['operatorId'] = 'Scegli un operatore.';
+        } elseif (!$this->operators->findById($operatorId)->active && $operatorId !== $existing?->operatorId) {
+            $errors['operatorId'] = 'Operatore non più attivo.';
         }
 
         $serviceIds = $this->serviceIds($in['serviceIds'] ?? null);
+        $found = $serviceIds === [] ? [] : $this->services->findByIds($serviceIds);
+        $kept = $existing === null ? [] : array_map(static fn (AppointmentService $s) => $s->serviceId, $existing->services);
         if ($serviceIds === []) {
             $errors['serviceIds'] = 'Scegli almeno un servizio.';
-        } elseif (count($this->services->findByIds($serviceIds)) !== count($serviceIds)) {
+        } elseif (count($found) !== count($serviceIds)) {
             $errors['serviceIds'] = 'Servizio non valido.';
+        } else {
+            foreach ($found as $s) {
+                if (!$s->active && !in_array($s->id, $kept, true)) {
+                    $errors['serviceIds'] = 'Servizio non più disponibile.';
+                }
+            }
         }
 
         $day = BookingApiController::date($in['date'] ?? null, $this->tz);

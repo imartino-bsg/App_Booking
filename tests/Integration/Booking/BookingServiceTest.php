@@ -278,6 +278,41 @@ final class BookingServiceTest extends DbTestCase
         $this->svc->createManual($this->manual(9999, '2026-12-16 10:00'), false);
     }
 
+    public function test_manual_rejects_inactive_service_or_operator(): void
+    {
+        (new ServiceRepository(self::$db))->setActive($this->piega, false);
+        (new OperatorRepository(self::$db))->setActive($this->marco, false);
+        foreach ([[$this->giulia, [$this->piega]], [$this->marco, [$this->taglio]]] as [$op, $services]) {
+            try {
+                $this->svc->createManual($this->manual($op, '2026-12-16 10:00', $services), false);
+                $this->fail('Atteso InvalidArgumentException');
+            } catch (InvalidArgumentException) {
+            }
+        }
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+    }
+
+    public function test_salon_update_keeps_inactive_service_and_operator_already_in_the_appointment(): void
+    {
+        $a = $this->online([$this->taglio, $this->piega], $this->giulia, '2026-12-16 10:00');
+        $b = $this->svc->createManual($this->manual($this->marco, '2026-12-16 15:00'), false);
+        (new ServiceRepository(self::$db))->setActive($this->piega, false);
+        (new OperatorRepository(self::$db))->setActive($this->marco, false);
+
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 11:00', [$this->piega, $this->taglio], 90), false);
+        $this->assertSame(['Piega', 'Taglio donna'], array_map(fn ($s) => $s->name, $u->services));
+        $this->assertSame('16:00', $this->svc->updateBySalon($b->id, $this->manual($this->marco, '2026-12-16 16:00'), false)->start->format('H:i'));
+
+        // Ma non si aggiunge un servizio disattivato che non c'era, né si sposta su un operatore disattivato.
+        foreach ([[$b->id, $this->manual($this->marco, '2026-12-16 16:00', [$this->taglio, $this->piega])], [$a->id, $this->manual($this->marco, '2026-12-16 11:00')]] as [$id, $m]) {
+            try {
+                $this->svc->updateBySalon($id, $m, false);
+                $this->fail('Atteso InvalidArgumentException');
+            } catch (InvalidArgumentException) {
+            }
+        }
+    }
+
     public function test_customer_cancel_before_deadline(): void
     {
         $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');

@@ -134,9 +134,8 @@ final class BookingService
     /** @throws NotFound|OverlapConflict */
     public function updateBySalon(int $id, ManualAppointment $m, bool $force): Appointment
     {
-        $prepared = $this->prepareManual($m);
-
-        $appointment = $this->withAppointmentLocked($id, [$m->operatorId], function (Appointment $existing) use ($id, $m, $force, $prepared): Appointment {
+        $appointment = $this->withAppointmentLocked($id, [$m->operatorId], function (Appointment $existing) use ($id, $m, $force): Appointment {
+            $prepared = $this->prepareManual($m, $existing);
             // Stessi servizi e nessuna durata forzata: lo storico (nomi, prezzi, durata) resta intatto.
             $currentIds = array_map(static fn (AppointmentService $s) => $s->serviceId, $existing->services);
             $requestedIds = $this->cleanServiceIds($m->serviceIds);
@@ -263,16 +262,27 @@ final class BookingService
     }
 
     /**
-     * Valida e prepara servizi, durata e telefono di un appuntamento manuale.
+     * Valida e prepara servizi, durata e telefono di un appuntamento manuale. Servizi e operatori disattivati sono
+     * rifiutati, tranne quelli già presenti nell'appuntamento in modifica ($existing).
      * @return array{rows: array, minutes: int, phone: ?string}
      */
-    private function prepareManual(ManualAppointment $m): array
+    private function prepareManual(ManualAppointment $m, ?Appointment $existing = null): array
     {
         $serviceIds = $this->cleanServiceIds($m->serviceIds);
         $found = $this->services->findByIds($serviceIds);
         $this->assertAllFound($serviceIds, $found);
-        if ($this->operators->findById($m->operatorId) === null) {
+        $kept = $existing === null ? [] : array_map(static fn (AppointmentService $s) => $s->serviceId, $existing->services);
+        foreach ($found as $s) {
+            if (!$s->active && !in_array($s->id, $kept, true)) {
+                throw new InvalidArgumentException("Servizio disattivato: {$s->id}");
+            }
+        }
+        $operator = $this->operators->findById($m->operatorId);
+        if ($operator === null) {
             throw new InvalidArgumentException('Operatore inesistente.');
+        }
+        if (!$operator->active && $operator->id !== $existing?->operatorId) {
+            throw new InvalidArgumentException("Operatore disattivato: {$operator->id}");
         }
         $minutes = $m->durationOverride ?? array_sum(array_map(static fn (Service $s) => $s->durationMinutes, $found));
         if ($minutes <= 0) {
