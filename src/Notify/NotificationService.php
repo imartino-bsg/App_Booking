@@ -58,13 +58,17 @@ final class NotificationService implements Notifier
             if ($dedupe && $this->log->alreadySent($a->id, $kind, $channel->name(), $ref)) {
                 return;
             }
+            // Traccia dell'invio in corso: se il processo muore qui (limite di tempo), la riga 'pending' resta visibile.
+            $this->log->record($a->id, $kind, $channel->name(), 'pending', null, $ref);
             try {
                 $channel->send($message);
             } catch (Throwable $e) {
                 $this->log->record($a->id, $kind, $channel->name(), 'failed', $e->getMessage(), $ref);
+                $this->log->clearPending($a->id, $kind, $channel->name(), $ref);
                 return;
             }
             $this->log->record($a->id, $kind, $channel->name(), 'sent', null, $ref);
+            $this->log->clearPending($a->id, $kind, $channel->name(), $ref);
         } catch (Throwable $e) {
             // anche un errore del log (es. migrazione non applicata) non deve risalire, ma deve vedersi
             $this->report($kind, $a, $channel->name(), $e);

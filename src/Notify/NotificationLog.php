@@ -10,6 +10,8 @@ use App\Db\Database;
 final class NotificationLog
 {
     private const MAX_ERROR = 255;
+    /** Dopo questo tempo una riga 'pending' è un invio interrotto, non uno in corso: si può ritentare. */
+    private const STALE_PENDING_MINUTES = 15;
 
     /** @var list<string> forme da mascherare, dalle più lunghe */
     private readonly array $secrets;
@@ -37,13 +39,29 @@ final class NotificationLog
         $this->secrets = $forms;
     }
 
-    /** $ref distingue invii dello stesso tipo per lo stesso appuntamento (il promemoria: l'orario di inizio). */
+    /**
+     * Vero se l'invio è già avvenuto, o è in corso ('pending' di meno di 15 minuti). Un 'pending' più vecchio è un
+     * invio interrotto: si considera non avvenuto, così il pseudo-cron ritenta il promemoria.
+     * $ref distingue invii dello stesso tipo per lo stesso appuntamento (il promemoria: l'orario di inizio).
+     */
     public function alreadySent(int $appointmentId, Kind $k, string $channel, string $ref = ''): bool
     {
+        $staleBefore = $this->clock->now()->modify('-' . self::STALE_PENDING_MINUTES . ' minutes')->format('Y-m-d H:i:s');
+
         return $this->db->value(
-            "SELECT 1 FROM notification_log WHERE appointment_id = ? AND kind = ? AND channel = ? AND ref = ? AND status = 'sent' LIMIT 1",
-            [$appointmentId, $k->value, $channel, $ref]
+            "SELECT 1 FROM notification_log WHERE appointment_id = ? AND kind = ? AND channel = ? AND ref = ?
+             AND (status = 'sent' OR (status = 'pending' AND created_at > ?)) LIMIT 1",
+            [$appointmentId, $k->value, $channel, $ref, $staleBefore]
         ) !== null;
+    }
+
+    /** Toglie la riga 'pending' una volta registrato l'esito dell'invio. */
+    public function clearPending(int $appointmentId, Kind $k, string $channel, string $ref = ''): void
+    {
+        $this->db->exec(
+            "DELETE FROM notification_log WHERE appointment_id = ? AND kind = ? AND channel = ? AND ref = ? AND status = 'pending'",
+            [$appointmentId, $k->value, $channel, $ref]
+        );
     }
 
     /** Idempotente sulla chiave (appuntamento, tipo, canale, stato, ref): una ripetizione aggiorna data ed errore. */

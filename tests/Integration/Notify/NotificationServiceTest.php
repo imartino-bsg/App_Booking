@@ -284,4 +284,50 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertStringNotContainsString('#0 ', $written, 'niente stack trace');
         $this->assertSame(1, substr_count(trim($written), "\n") + 1, 'una sola riga');
     }
+
+    public function test_pending_row_exists_while_sending_and_is_replaced_by_the_outcome(): void
+    {
+        $seen = null;
+        $probe = new class (self::$db, $seen) implements NotificationChannel {
+            public function __construct(private \App\Db\Database $db, public ?array &$seen)
+            {
+            }
+            public function name(): string { return 'email'; }
+            public function canSend(Recipient $r): bool { return true; }
+            public function send(Message $m): void
+            {
+                $this->seen = array_column($this->db->all('SELECT status FROM notification_log'), 'status');
+            }
+        };
+        $this->service(InstallConfig::load($this->cfgPath), [$probe])->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+
+        $this->assertSame(['pending'], $seen, 'traccia visibile durante l\'invio');
+        $this->assertSame(['sent'], array_column(self::$db->all('SELECT status FROM notification_log'), 'status'));
+    }
+
+    public function test_pending_row_is_removed_after_a_failure(): void
+    {
+        $this->mailer->failWith(new RuntimeException('SMTP down'));
+        $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        $this->assertSame(['failed'], array_column(self::$db->all('SELECT status FROM notification_log'), 'status'));
+    }
+
+    /** Invio interrotto (processo ucciso): la riga pending recente blocca un doppione, una vecchia di 15 minuti no. */
+    public function test_reminder_with_recent_pending_is_skipped_and_with_stale_pending_is_retried(): void
+    {
+        $a = AppointmentFactory::make();
+        $pending = fn (string $at) => self::$db->exec(
+            "INSERT INTO notification_log (appointment_id, kind, channel, ref, status, created_at) VALUES (?, 'reminder', 'email', ?, 'pending', ?)",
+            [$a->id, $a->start->format('Y-m-d H:i'), $at]
+        );
+
+        $pending('2026-12-15 17:55:00'); // 12 minuti prima dell'orologio (18:07:09)
+        $this->svc->notify(Kind::Reminder, $a);
+        $this->assertSame([], $this->mailer->sent);
+
+        self::$db->exec("UPDATE notification_log SET created_at = '2026-12-15 17:50:00'"); // ormai 17 minuti
+        $this->svc->notify(Kind::Reminder, $a);
+        $this->assertCount(1, $this->mailer->sent);
+        $this->assertSame(['sent'], array_column(self::$db->all('SELECT status FROM notification_log'), 'status'));
+    }
 }
