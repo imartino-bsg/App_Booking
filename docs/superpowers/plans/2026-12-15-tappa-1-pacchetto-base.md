@@ -735,7 +735,7 @@ git commit -m "Login cliente con Google"
 - Consumes: `BookingService`, `AvailabilityCalculator`, `DayContextLoader`, `CustomerAuth`, `CustomerRepository::registerGoogleCustomer`, `Csrf`.
 - Produces:
   - `Tests\Support\WebTestCase extends DbTestCase`: `request(string $method, string $path, array $data = [], array $headers = []): Response` (passa da `App::handle` con sessione in memoria condivisa tra chiamate e `FixedClock`); `loginCustomer(Customer $c)`; `loginAdmin(Role $r)`; `csrf(): string`; `seedSalon(): array` (gli stessi dati del Task 7, restituisce gli id).
-  - GET `/api/catalog` → `{"services":[{"id","category","name","durationMinutes","priceFrom"}],"operators":[{"id","name","photo","serviceIds"}]}` (`priceFrom` in euro intero o null; solo attivi).
+  - GET `/api/catalog` → `{"services":[{"id","category","name","durationMinutes","priceFrom","priceFromCents"}],"operators":[{"id","name","photo","serviceIds"}]}` (`priceFrom` in euro intero o null, `priceFromCents` in centesimi o null per il totale del widget; solo attivi).
   - GET `/api/days?services=1,2&operator=any|<id>&from=YYYY-MM-DD&days=14` → `{"days":[{"date":"2026-12-16","available":true}, …]}` (`days` massimo 31).
   - GET `/api/slots?services=1,2&operator=any|<id>&date=YYYY-MM-DD` → `{"slots":[{"start":"10:00","end":"11:15"}]}` (gli id degli operatori non sono esposti).
   - Parametri mancanti o servizi inesistenti/disattivati → 422 `{"error":"…"}`.

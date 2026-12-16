@@ -185,10 +185,15 @@ La configurazione, i loghi, le foto e tutti i dati del salone stanno nella carte
 3. Estrai sul tuo computer lo zip della nuova versione.
 4. Carica via FTP o file manager tutti i file e le cartelle della nuova versione, sovrascrivendo quelli esistenti. La cartella `data/` del pacchetto contiene solo il file `.htaccess` e puoi saltarla, perché quella sul server ce l'ha già; caricarla non cancella nulla. Non eliminare mai la cartella `data/` del server e non sostituirla con quella del pacchetto.
 5. Se nella nuova versione sono stati eliminati dei file, cancellali anche dal server: le note di rilascio li elencano.
-6. Apri il sito e l'area riservata e controlla nella sezione «Tecnico» che compaia la nuova versione. Se una nuova versione richiede modifiche al database, le note di rilascio lo dicono e spiegano come applicarle; per questa prima versione non ce ne sono.
-7. Fai una prenotazione di prova.
+6. Accedi all'area riservata con l'account dell'installatore e apri «Tecnico». Controlla che compaia la nuova versione.
+7. Se la nuova versione porta modifiche al database, in «Tecnico» compare il riquadro «Aggiornamento del database disponibile» con l'elenco dei file e il pulsante «Aggiorna database»: premilo una volta e attendi l'esito («Database aggiornato: …»). Finché non lo fai, in cima a ogni pagina dell'area riservata resta l'avviso «Aggiornamento del database in sospeso» (il titolare legge «contatta il tecnico») e il registro degli errori di PHP lo ricorda a ogni pagina aperta. Se l'aggiornamento si interrompe o dà errore, i dettagli sono nel registro degli errori: puoi premere di nuovo il pulsante, le modifiche già fatte non vengono ripetute.
+8. Fai una prenotazione di prova.
 
 Se qualcosa va storto, ricarica i file della versione precedente e, se il database è stato modificato, ripristina il backup del punto 1.
+
+## Cartella delle sessioni (`data/sessions`)
+
+Gli accessi all'area riservata e dei clienti sono tenuti in file dentro `data/sessions`, creata dal programma con permessi `0750` (leggibile solo dall'utente dell'hosting). È normale che contenga molti file piccoli: PHP cancella da solo quelli scaduti. Se la cartella diventa molto grande o vuoi far uscire tutti, puoi svuotarla via FTP o dal file manager (cancella i file dentro, non la cartella): chi era collegato dovrà solo accedere di nuovo. Se l'FTP non ti lascia cancellare quei file (sono stati creati dal server web con un altro utente), chiedi al supporto dell'hosting di svuotare la cartella o di correggerne i permessi.
 
 ## Problemi frequenti
 
