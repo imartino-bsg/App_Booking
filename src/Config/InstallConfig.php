@@ -13,7 +13,11 @@ final class InstallConfig
     {
     }
 
-    /** File mancante o illeggibile: configurazione vuota, non installata. */
+    /**
+     * File mancante: configurazione vuota, non installata. Un file che non restituisce un array vale come
+     * configurazione vuota. Il file viene incluso: un errore di sintassi lancia ParseError, un file presente
+     * ma non leggibile produce un warning di include e vale come vuoto.
+     */
     public static function load(string $path): self
     {
         if (!is_file($path)) {
@@ -38,7 +42,9 @@ final class InstallConfig
 
     public function isInstalled(): bool
     {
-        return $this->get('db.dsn') !== null;
+        $dsn = $this->get('db.dsn');
+
+        return is_string($dsn) && trim($dsn) !== '';
     }
 
     public function isDev(): bool
@@ -65,16 +71,27 @@ final class InstallConfig
         return $this->data;
     }
 
-    /** @param array<string,mixed> $data */
+    /**
+     * Scrittura atomica: file temporaneo nella stessa cartella, creato già con permessi 0640 (umask 0137, il file
+     * contiene password), poi rinominato sul file finale. In caso di errore il file esistente resta com'era e il
+     * messaggio dice quale passo è fallito.
+     * @param array<string,mixed> $data
+     */
     public static function write(string $path, array $data): void
     {
         $tmp = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
         $code = '<?php return ' . var_export($data, true) . ";\n";
         $oldUmask = umask(0137);
         try {
-            $written = @file_put_contents($tmp, $code);
-            if ($written !== strlen($code) || !@chmod($tmp, 0640) || !@rename($tmp, $path)) {
-                throw new RuntimeException("Impossibile salvare {$path}");
+            error_clear_last();
+            if (@file_put_contents($tmp, $code) !== strlen($code)) {
+                throw new RuntimeException(self::failure($path, 'file temporaneo non scritto'));
+            }
+            if (!@chmod($tmp, 0640)) {
+                throw new RuntimeException(self::failure($path, 'permessi del file temporaneo non impostati'));
+            }
+            if (!@rename($tmp, $path)) {
+                throw new RuntimeException(self::failure($path, 'sostituzione del file non riuscita'));
             }
         } catch (\Throwable $e) {
             @unlink($tmp);
@@ -85,5 +102,12 @@ final class InstallConfig
         if (function_exists('opcache_invalidate')) {
             @opcache_invalidate($path, true);
         }
+    }
+
+    private static function failure(string $path, string $step): string
+    {
+        $php = error_get_last()['message'] ?? '';
+
+        return "Impossibile salvare {$path}: {$step}" . ($php !== '' ? " ({$php})" : '');
     }
 }

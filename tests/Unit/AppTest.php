@@ -9,6 +9,7 @@ use App\Config\InstallConfig;
 use App\Http\Request;
 use App\Http\Response;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\DbTestCase;
 
 final class AppTest extends TestCase
 {
@@ -74,15 +75,34 @@ final class AppTest extends TestCase
         $this->assertSame(404, $app->handle(new Request('GET', '/assets/css/x.css'))->status);
     }
 
-    public function test_view_has_base_path_global_and_not_installed_has_no_db(): void
+    public function test_view_has_base_path_global(): void
     {
         $_SERVER['SCRIPT_NAME'] = '/sub/index.php';
         $app = $this->notInstalled();
-        $this->assertSame('/sub/index.php', $_SERVER['SCRIPT_NAME']);
         $this->assertSame('/sub', $app->basePath());
-        $this->assertInstanceOf(\App\View::class, $app->view());
+        // Il layout costruisce gli indirizzi degli asset dal global basePath, senza che il controller lo passi.
+        $html = $app->view()->render('layout/public', ['title' => 'T']);
+        $this->assertStringContainsString('href="/sub/assets/css/base.css"', $html);
+    }
+
+    public function test_not_installed_has_no_db(): void
+    {
         $this->expectException(\RuntimeException::class);
-        $app->db();
+        $this->notInstalled()->db();
+    }
+
+    public function test_db_connects_once_with_configured_credentials(): void
+    {
+        InstallConfig::write($this->path, ['db' => [
+            'dsn' => DbTestCase::dsn(DbTestCase::databaseName()),
+            'user' => DbTestCase::env('TEST_DB_USER', 'booking'),
+            'pass' => DbTestCase::env('TEST_DB_PASS', 'booking'),
+        ]]);
+        $app = new App(InstallConfig::load($this->path));
+
+        $db = $app->db();
+        $this->assertSame(DbTestCase::databaseName(), $db->value('SELECT DATABASE()'));
+        $this->assertSame($db, $app->db(), 'una sola connessione per richiesta');
     }
 
     public function test_constructor_sets_default_timezone_from_config(): void
