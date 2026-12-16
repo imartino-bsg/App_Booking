@@ -84,7 +84,10 @@ final class InstallController
             return self::notFound();
         }
 
-        return (new MediaController($this->dataDir . '/uploads'))->serve($r->withParams(['name' => $logo]));
+        $res = (new MediaController($this->dataDir . '/uploads'))->serve($r->withParams(['name' => $logo]));
+
+        // file della sessione in corso, sostituibile al passo 4: niente cache, né del browser né condivise
+        return new Response($res->status, $res->body, array_merge($res->headers, ['Cache-Control' => 'no-store']));
     }
 
     public function page(Request $r): Response
@@ -377,7 +380,7 @@ final class InstallController
         };
         $data['hasSmtpPass'] = (string) ($state['smtp']['pass'] ?? '') !== '';
         $data['hasGoogleSecret'] = (string) ($state['google']['client_secret'] ?? '') !== '';
-        $data['logoUrl'] = (string) ($state['logo'] ?? '') !== '' ? $this->basePath . '/install/logo' : '';
+        $data['logoUrl'] = (string) ($state['logo'] ?? '') !== '' ? $this->basePath . '/install/logo?v=' . rawurlencode((string) $state['logo']) : '';
 
         $body = $this->view->render('install/wizard', [
             'step' => $step,

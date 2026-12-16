@@ -428,10 +428,12 @@ final class InstallTest extends DbTestCase
         $logo = $this->session->get('install')['logo'];
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.png$/', $logo);
         $page = $this->get('/install', ['passo' => '4']);
-        $this->assertStringContainsString('src="/install/logo"', $page->body);
+        // ?v= cambia a ogni nuovo caricamento e no-store evita che browser o cache intermedie tengano l'anteprima
+        $this->assertStringContainsString('src="/install/logo?v=' . $logo . '"', $page->body);
         $preview = $this->get('/install/logo');
         $this->assertSame(200, $preview->status);
         $this->assertSame('image/png', $preview->headers['Content-Type']);
+        $this->assertSame('no-store', $preview->headers['Cache-Control']);
         $this->assertSame(base64_decode(\Tests\Unit\Support\UploadsTest::PNG), $preview->body);
 
         $this->assertNextStep($this->post($this->smtpData()), 6);
