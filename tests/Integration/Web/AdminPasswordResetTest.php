@@ -46,6 +46,12 @@ final class AdminPasswordResetTest extends WebTestCase
         $this->assertStringNotContainsString('SMTP', $r->body);
     }
 
+    public function test_sent_page_says_to_retry_after_an_hour_if_the_email_does_not_arrive(): void
+    {
+        $r = $this->request('POST', '/admin/password-reset', ['_csrf' => $this->csrf(), 'email' => 'titolare@salone.test']);
+        $this->assertStringContainsString("Se l'email non arriva, controlla la posta indesiderata; puoi chiedere un nuovo link tra un'ora, quando questo scade.", $r->body);
+    }
+
     public function test_reset_request_needs_csrf(): void
     {
         foreach ([[], ['_csrf' => 'sbagliato'], ['_csrf' => ['x']]] as $token) {

@@ -127,6 +127,9 @@ final class AccountTest extends WebTestCase
 
         $this->assertStringContainsString('Disdici', $body);
         $this->assertStringNotContainsString('Per disdire chiama il', $body);
+        // Disdici ed Esci con lo stile dei pulsanti dell'area pubblica (button.secondary, area di tocco 44px).
+        $this->assertStringContainsString('<button type="submit" class="secondary">Disdici</button>', $body);
+        $this->assertStringContainsString('<button type="submit" class="secondary">Esci</button>', $body);
     }
 
     public function test_cancel_outside_deadline_cancels_and_flashes(): void

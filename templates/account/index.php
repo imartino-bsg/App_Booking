@@ -14,7 +14,7 @@
             <?php if ($row['canCancel']): ?>
                 <form method="post" action="<?= $e($basePath) ?>/account/appuntamenti/<?= (int) $row['id'] ?>/disdici">
                     <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
-                    <button type="submit" class="button">Disdici</button>
+                    <button type="submit" class="secondary">Disdici</button>
                 </form>
             <?php elseif ($salonPhone !== ''): ?>
                 <p>Per disdire chiama il <a href="tel:<?= $e($salonPhoneHref) ?>"><?= $e($salonPhone) ?></a></p>
@@ -26,7 +26,7 @@
     <hr>
     <form method="post" action="<?= $e($basePath) ?>/auth/logout">
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
-        <button type="submit" class="button">Esci</button>
+        <button type="submit" class="secondary">Esci</button>
     </form>
     <p><a class="text-link" href="<?= $e($basePath) ?>/account/richiesta-cancellazione">Chiedi la cancellazione dei tuoi dati</a></p>
     <p><a href="<?= $e($basePath) ?>/privacy">Informativa privacy</a></p>
