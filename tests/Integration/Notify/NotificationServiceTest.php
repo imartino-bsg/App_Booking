@@ -242,4 +242,26 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertStringContainsString('appuntamento 42', $written);
         $this->assertStringContainsString('never', $written);
     }
+
+    /** Un errore del registro delle notifiche (es. migrazione non applicata) non blocca nulla ma finisce nel log. */
+    public function test_failure_inside_delivery_is_written_to_the_error_log(): void
+    {
+        $log = sys_get_temp_dir() . '/nlog_' . bin2hex(random_bytes(5)) . '.log';
+        ini_set('error_log', $log);
+        self::$db->exec('RENAME TABLE notification_log TO notification_log_spostata');
+        try {
+            $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make(id: 42));
+            $written = (string) @file_get_contents($log);
+        } finally {
+            self::$db->exec('RENAME TABLE notification_log_spostata TO notification_log');
+            ini_set('error_log', '/dev/null');
+            @unlink($log);
+        }
+        $this->assertStringContainsString('booking_confirmed', $written);
+        $this->assertStringContainsString('appuntamento 42', $written);
+        $this->assertStringContainsString('PDOException', $written);
+        $this->assertStringContainsString('notification_log', $written);
+        $this->assertStringNotContainsString('#0 ', $written, 'niente stack trace');
+        $this->assertSame(1, substr_count(trim($written), "\n") + 1, 'una sola riga');
+    }
 }

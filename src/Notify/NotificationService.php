@@ -27,8 +27,10 @@ final class NotificationService implements Notifier
                 $this->factory->forCustomer($kind, $a),
                 $this->factory->forSalon($kind, $a),
             ]);
-        } catch (Throwable) {
-            return; // un errore di composizione non deve mai far fallire la prenotazione
+        } catch (Throwable $e) {
+            $this->report($kind, $a, 'composizione', $e); // un errore di composizione non deve mai far fallire la prenotazione
+
+            return;
         }
         foreach ($messages as $message) {
             foreach ($this->channels as $channel) {
@@ -63,8 +65,22 @@ final class NotificationService implements Notifier
                 return;
             }
             $this->log->record($a->id, $kind, $channel->name(), 'sent', null, $ref);
-        } catch (Throwable) {
-            // anche un errore del log non deve risalire
+        } catch (Throwable $e) {
+            // anche un errore del log (es. migrazione non applicata) non deve risalire, ma deve vedersi
+            $this->report($kind, $a, $channel->name(), $e);
         }
+    }
+
+    /** Una riga nel registro di PHP: classe e messaggio ripulito (niente stack trace né credenziali). */
+    private function report(Kind $kind, Appointment $a, string $where, Throwable $e): void
+    {
+        error_log(sprintf(
+            'Notifica %s per l\'appuntamento %d (%s) non riuscita: %s: %s',
+            $kind->value,
+            $a->id,
+            $where,
+            get_class($e),
+            $this->log->clean($e->getMessage())
+        ));
     }
 }

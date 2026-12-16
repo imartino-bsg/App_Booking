@@ -38,8 +38,8 @@ final class NotificationLog
         );
     }
 
-    /** Errore su una riga, al massimo 255 caratteri, senza credenziali. */
-    private function clean(string $error): string
+    /** Errore su una riga, al massimo 255 caratteri, senza credenziali (anche per il registro di PHP). */
+    public function clean(string $error): string
     {
         foreach ($this->secrets as $secret) {
             if ($secret !== '') {
