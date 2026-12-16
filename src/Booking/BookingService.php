@@ -34,7 +34,7 @@ final class BookingService
 {
     private const FORMAT = 'Y-m-d H:i:s';
 
-    /** @var ?Closure(int):void seam di test: chiamata prima di ogni tentativo di blocco (vedi onBeforeLock) */
+    /** @var ?\Closure(int):void seam di test: chiamata prima di ogni tentativo di blocco (vedi onBeforeLock) */
     private ?\Closure $beforeLock = null;
 
     public function __construct(
@@ -55,7 +55,7 @@ final class BookingService
     /**
      * Solo per i test: $hook riceve il numero del tentativo, dopo la lettura dell'operatore e prima del blocco,
      * per simulare un'altra richiesta che sposta l'appuntamento in quel momento.
-     * @param ?Closure(int):void $hook
+     * @param ?\Closure(int):void $hook
      */
     public function onBeforeLock(?\Closure $hook): void
     {

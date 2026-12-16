@@ -132,6 +132,25 @@ final class UpgradeMigrationsTest extends TestCase
         );
     }
 
+    public function test_002_backfill_does_not_stop_on_duplicates_when_run_again(): void
+    {
+        // Prima esecuzione interrotta dopo le ALTER: l'app ha già scritto un promemoria con ref accanto a quello
+        // vecchio senza ref. Il backfill darebbe a entrambi la stessa chiave (errore 1062).
+        $this->migrateUpTo('002_promemoria.sql');
+        $id = $this->appointment('2026-12-17 09:00:00');
+        foreach (['', '2026-12-17 09:00'] as $ref) {
+            $this->db->exec(
+                "INSERT INTO notification_log (appointment_id, kind, channel, status, ref, error, created_at)
+                 VALUES (?, 'reminder', 'email', 'sent', ?, NULL, '2026-12-16 09:05:00')",
+                [$id, $ref]
+            );
+        }
+        $this->db->exec("DELETE FROM schema_migrations WHERE version = '002_promemoria.sql'");
+
+        $this->assertSame(['002_promemoria.sql'], $this->migrateUpTo('002_promemoria.sql'));
+        $this->assertSame(1, (int) $this->db->value("SELECT COUNT(*) FROM notification_log WHERE ref = '2026-12-17 09:00'"));
+    }
+
     public function test_005_adds_deletion_request_column_and_can_be_run_again(): void
     {
         $this->migrateUpTo('004_telefoni.sql');

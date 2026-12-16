@@ -34,8 +34,10 @@ EXECUTE migr;
 DEALLOCATE PREPARE migr;
 
 -- I promemoria registrati prima di questa versione valgono per l'orario attuale dell'appuntamento:
--- senza questo passo, dopo l'aggiornamento partirebbe un secondo promemoria.
-UPDATE notification_log nl
+-- senza questo passo, dopo l'aggiornamento partirebbe un secondo promemoria. IGNORE: se la migrazione viene
+-- rilanciata dopo un'interruzione e nel frattempo è già stato registrato un promemoria con la chiave nuova, la
+-- riga vecchia resta senza ref invece di fermare tutto con l'errore 1062 (chiave duplicata).
+UPDATE IGNORE notification_log nl
     JOIN appointments a ON a.id = nl.appointment_id
     SET nl.ref = DATE_FORMAT(a.start_at, '%Y-%m-%d %H:%i')
     WHERE nl.kind = 'reminder' AND nl.ref = '';
