@@ -638,4 +638,42 @@ final class BookingServiceTest extends DbTestCase
         $this->assertSame('2026-12-15 09:20:00', $moved->rescheduledAt?->format('Y-m-d H:i:s'));
         $this->assertSame('2026-12-15 08:00:00', $moved->createdAt?->format('Y-m-d H:i:s'));
     }
+
+    /** Spostato da un'altra richiesta tra la lettura e il blocco: si ricomincia bloccando l'operatore nuovo. */
+    public function test_cancel_retries_when_the_appointment_moved_before_the_lock(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        $attempts = [];
+        $this->svc->onBeforeLock(function (int $attempt) use ($a, &$attempts): void {
+            $attempts[] = $attempt;
+            if ($attempt === 1) {
+                self::$db->update('appointments', ['operator_id' => $this->marco], ['id' => $a->id]);
+            }
+        });
+
+        $this->svc->cancelBySalon($a->id, $this->now);
+
+        $this->assertSame([1, 2], $attempts);
+        $this->assertSame('cancelled', $this->appointments->findById($a->id)->status);
+        $this->assertSame([Kind::CancelledBySalon], $this->spy->kinds());
+    }
+
+    public function test_gives_up_when_the_appointment_keeps_moving(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->spy->reset();
+        $this->svc->onBeforeLock(function (int $attempt) use ($a): void {
+            self::$db->update('appointments', ['operator_id' => $attempt % 2 === 1 ? $this->marco : $this->giulia], ['id' => $a->id]);
+        });
+
+        try {
+            $this->svc->cancelBySalon($a->id, $this->now);
+            $this->fail('Atteso RuntimeException');
+        } catch (\RuntimeException $e) {
+            $this->assertNotInstanceOf(NotFound::class, $e);
+        }
+        $this->assertSame('confirmed', $this->appointments->findById($a->id)->status);
+        $this->assertSame([], $this->spy->calls);
+    }
 }

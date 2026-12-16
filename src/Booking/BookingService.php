@@ -34,6 +34,9 @@ final class BookingService
 {
     private const FORMAT = 'Y-m-d H:i:s';
 
+    /** @var ?Closure(int):void seam di test: chiamata prima di ogni tentativo di blocco (vedi onBeforeLock) */
+    private ?\Closure $beforeLock = null;
+
     public function __construct(
         private Database $db,
         private ServiceRepository $services,
@@ -47,6 +50,16 @@ final class BookingService
         private Clock $clock,
         private ScheduleRepository $schedule,
     ) {
+    }
+
+    /**
+     * Solo per i test: $hook riceve il numero del tentativo, dopo la lettura dell'operatore e prima del blocco,
+     * per simulare un'altra richiesta che sposta l'appuntamento in quel momento.
+     * @param ?Closure(int):void $hook
+     */
+    public function onBeforeLock(?\Closure $hook): void
+    {
+        $this->beforeLock = $hook;
     }
 
     /** @throws SlotUnavailable */
@@ -233,6 +246,9 @@ final class BookingService
     {
         $operatorId = $this->appointments->findById($id)?->operatorId ?? throw new NotFound();
         for ($attempt = 1; ; $attempt++) {
+            if ($this->beforeLock !== null) {
+                ($this->beforeLock)($attempt);
+            }
             $locked = array_merge($operatorIds, [$operatorId]);
             $moved = null;
             $result = $this->db->transaction(function () use ($id, $locked, $fn, &$moved): mixed {

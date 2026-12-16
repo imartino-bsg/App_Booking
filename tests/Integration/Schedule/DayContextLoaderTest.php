@@ -166,54 +166,114 @@ final class DayContextLoaderTest extends DbTestCase
         ];
     }
 
-    /** @return array{0:int,1:int,2:int} operatori A e B e un appuntamento di A da escludere */
+    /**
+     * Giornata calcolata come faceva il caricamento giorno per giorno prima di loadRange, con le query per singolo
+     * operatore: il riferimento indipendente con cui confrontare loadRange (load() ora vi delega).
+     * @param array<int> $operatorIds
+     */
+    private function referenceDay(DateTimeImmutable $date, array $operatorIds, ?int $exclude): DayContext
+    {
+        $appointments = new AppointmentRepository(self::$db);
+        $dayStart = $date->setTimezone($this->tz)->setTime(0, 0);
+        $dayEnd = $dayStart->modify('+1 day')->setTime(0, 0);
+        $weekday = (int) $dayStart->format('N');
+        $onDay = static fn (WeeklyRange $r): bool => $r->weekday === $weekday;
+        $opening = array_map(static fn (WeeklyRange $r) => $r->toRange($dayStart), array_values(array_filter($this->schedule->openingHours(), $onDay)));
+        $salon = [];
+        $byOperator = [];
+        foreach ($this->schedule->closuresBetween($dayStart, $dayEnd) as $c) {
+            $clipped = new TimeRange(max($c->start, $dayStart), min($c->end, $dayEnd));
+            if ($c->operatorId === null) {
+                $salon[] = $clipped;
+            } else {
+                $byOperator[$c->operatorId][] = $clipped;
+            }
+        }
+        $days = [];
+        foreach ($this->operators->all() as $op) {
+            if (!in_array($op->id, $operatorIds, true)) {
+                continue;
+            }
+            $count = (int) self::$db->value(
+                "SELECT COUNT(*) FROM appointments WHERE operator_id = ? AND status = 'confirmed' AND start_at >= ? AND start_at < ? AND id <> ?",
+                [$op->id, $dayStart->format('Y-m-d H:i:s'), $dayEnd->format('Y-m-d H:i:s'), $exclude ?? 0]
+            );
+            $days[] = new \App\Availability\OperatorDay(
+                $op->id,
+                array_map(static fn (WeeklyRange $r) => $r->toRange($dayStart), array_values(array_filter($this->operators->shifts($op->id), $onDay))),
+                array_merge($appointments->busyRanges($op->id, $dayStart, $dayEnd, $exclude), $byOperator[$op->id] ?? []),
+                $count
+            );
+        }
+
+        return new DayContext($dayStart, $opening, $salon, $days);
+    }
+
+    /** @return array{0:int,1:int,2:int,3:int} operatori A, B e C (disattivato) e un appuntamento di A da escludere */
     private function seedWeek(): array
     {
         $a = $this->operator('A', 1);
         $b = $this->operator('B', 2);
-        $this->operator('C', 3);
-        $this->schedule->saveOpeningHours([new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00'), new WeeklyRange(3, '14:00', '19:00'), new WeeklyRange(5, '10:00', '18:00')]);
-        $this->operators->saveShifts($a, [new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00')]);
+        $c = $this->operator('C', 3);
+        $this->operators->setActive($c, false); // richiesto anche se disattivato (agenda: ha ancora appuntamenti)
+        $everyDay = static fn (string $from, string $to): array => array_map(static fn (int $d) => new WeeklyRange($d, $from, $to), range(1, 7));
+        $this->schedule->saveOpeningHours([new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00'), new WeeklyRange(3, '14:00', '19:00'), new WeeklyRange(5, '10:00', '18:00'), new WeeklyRange(7, '00:00', '24:00')]);
+        $this->operators->saveShifts($a, [new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00'), new WeeklyRange(7, '00:00', '24:00')]);
         $this->operators->saveShifts($b, [new WeeklyRange(3, '14:00', '19:00'), new WeeklyRange(5, '10:00', '18:00')]);
+        $this->operators->saveShifts($c, $everyDay('01:00', '04:00'));
         $this->appointment($a, '2026-12-15 09:00:00', '2026-12-15 10:00:00');
         $this->appointment($a, '2026-12-15 23:30:00', '2026-12-16 00:30:00'); // a cavallo della mezzanotte
         $excluded = $this->appointment($a, '2026-12-16 11:00:00', '2026-12-16 12:00:00');
         $this->appointment($a, '2026-12-16 09:00:00', '2026-12-16 10:00:00', 'cancelled');
         $this->appointment($b, '2026-12-18 10:00:00', '2026-12-18 11:00:00');
+        $this->appointment($c, '2026-12-17 02:00:00', '2026-12-17 03:00:00');
         $this->schedule->addClosure(new Closure(null, null, $this->at('2026-12-17 12:00'), $this->at('2026-12-19 00:00'), 'Chiuso'));
         $this->schedule->addClosure(new Closure(null, $b, $this->at('2026-12-16 15:00'), $this->at('2026-12-16 16:00'), 'Medico'));
+        // Settimane dei cambi d'ora: 28 marzo 2027 (manca l'ora 02:00) e 31 ottobre 2027 (02:00–03:00 due volte).
+        foreach (['2027-03-28', '2027-10-31'] as $sunday) {
+            $this->appointment($a, "$sunday 01:30:00", "$sunday 03:30:00");
+            $this->appointment($c, "$sunday 01:00:00", "$sunday 02:00:00");
+            $this->schedule->addClosure(new Closure(null, $a, $this->at("$sunday 22:00"), $this->at("$sunday 22:00")->modify('+1 day')->setTime(2, 0), 'Notte'));
+        }
 
-        return [$a, $b, $excluded];
+        return [$a, $b, $c, $excluded];
     }
 
-    public function test_load_range_matches_day_by_day_loading(): void
+    public function test_load_range_matches_an_independent_day_by_day_computation(): void
     {
-        [$a, $b, $excluded] = $this->seedWeek();
-        foreach ([null, $excluded] as $exclude) {
-            $range = $this->loader->loadRange($this->at('2026-12-14'), 7, [$b, $a], $exclude);
-            $this->assertCount(7, $range);
-            for ($i = 0; $i < 7; $i++) {
-                $day = $this->at('2026-12-14')->modify("+$i days");
-                $this->assertSame($this->dump($this->loader->load($day, [$b, $a], $exclude)), $this->dump($range[$i]), $day->format('Y-m-d'));
+        [$a, $b, $c, $excluded] = $this->seedWeek();
+        foreach (['2026-12-14', '2027-03-24', '2027-10-27'] as $from) {
+            foreach ([null, $excluded] as $exclude) {
+                $range = $this->loader->loadRange($this->at($from), 7, [$c, $b, $a], $exclude);
+                $this->assertCount(7, $range);
+                for ($i = 0; $i < 7; $i++) {
+                    $day = $this->at($from)->modify("+$i days");
+                    $this->assertSame(
+                        $this->dump($this->referenceDay($day, [$a, $b, $c], $exclude)),
+                        $this->dump($range[$i]),
+                        $day->format('Y-m-d') . ' escluso ' . var_export($exclude, true)
+                    );
+                }
             }
         }
         $wed = $this->dump($this->loader->loadRange($this->at('2026-12-14'), 7, [$a, $b])[2]);
         $this->assertSame(['2026-12-15 23:30/2026-12-16 00:30', '2026-12-16 11:00/2026-12-16 12:00'], $wed['operators'][0]['busy']);
         $this->assertSame(1, $wed['operators'][0]['count']);
         $this->assertSame(['2026-12-16 15:00/2026-12-16 16:00'], $wed['operators'][1]['busy']);
+        $this->assertSame([$a, $b, $c], array_column($this->dump($this->loader->loadRange($this->at('2026-12-14'), 1, [$c, $a, $b])[0])['operators'], 'id'));
     }
 
     public function test_load_range_uses_a_constant_number_of_queries(): void
     {
-        [$a, $b] = $this->seedWeek();
+        [$a, $b, $c] = $this->seedWeek();
         $pdo = new CountingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
         $db = new Database($pdo);
         $loader = new DayContextLoader(new OperatorRepository($db), new ScheduleRepository($db), new AppointmentRepository($db), 'Europe/Rome');
 
-        $loader->loadRange($this->at('2026-12-14'), 2, [$a, $b]);
+        $loader->loadRange($this->at('2026-12-14'), 2, [$a, $b, $c]);
         $two = $pdo->prepared;
         $pdo->prepared = 0;
-        $loader->loadRange($this->at('2026-12-14'), 31, [$a, $b]);
+        $loader->loadRange($this->at('2026-12-14'), 31, [$a, $b, $c]);
         $this->assertSame($two, $pdo->prepared);
     }
 
