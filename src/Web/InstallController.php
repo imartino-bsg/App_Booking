@@ -91,7 +91,7 @@ final class InstallController
             return self::notFound();
         }
         if (!$this->csrf->check(is_string($r->body['_csrf'] ?? null) ? $r->body['_csrf'] : null)) {
-            return Response::html('Sessione scaduta. Ricarica la pagina e riprova.', 400);
+            return Response::html('Sessione scaduta. Ricarica la pagina e riprova.', 403);
         }
         $state = $this->state();
         $step = filter_var($r->body['step'] ?? null, FILTER_VALIDATE_INT);

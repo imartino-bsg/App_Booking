@@ -501,7 +501,7 @@ final class AdminAuthTest extends DbTestCase
         $this->assertStringContainsString($token, $form->body);
 
         $noCsrf = $app->handle(new Request('POST', '/admin/login', [], ['email' => 'o@x.it', 'password' => 'passwordgiusta1']));
-        $this->assertSame(400, $noCsrf->status);
+        $this->assertSame(403, $noCsrf->status);
         $this->assertNull($app->adminAuth()->current());
 
         $bad = $app->handle(new Request('POST', '/admin/login', [], ['_csrf' => $token, 'email' => 'o@x.it', 'password' => 'no']));
@@ -562,7 +562,9 @@ final class AdminAuthTest extends DbTestCase
         $app->adminAuth()->createUser('o@x.it', 'passwordgiusta1', Role::Owner);
         $app->adminAuth()->attempt('o@x.it', 'passwordgiusta1', '1.1.1.1');
 
-        $app->handle(new Request('POST', '/admin/logout'));
+        $denied = $app->handle(new Request('POST', '/admin/logout'));
+        $this->assertSame(403, $denied->status);
+        $this->assertStringContainsString('Sessione scaduta', $denied->body);
         $this->assertNotNull($app->adminAuth()->current());
 
         $r = $app->handle(new Request('POST', '/admin/logout', [], ['_csrf' => $app->csrf()->token()]));

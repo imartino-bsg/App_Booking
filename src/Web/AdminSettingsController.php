@@ -81,7 +81,7 @@ final class AdminSettingsController
             return $denied;
         }
         if (!$this->csrf->check(is_string($r->body['_csrf'] ?? null) ? $r->body['_csrf'] : null)) {
-            return Response::html('Sessione scaduta. Riprova.', 400);
+            return Response::html('Sessione scaduta. Riprova.', 403);
         }
 
         $result = match ($section) {

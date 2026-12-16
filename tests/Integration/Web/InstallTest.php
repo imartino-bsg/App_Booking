@@ -220,7 +220,7 @@ final class InstallTest extends DbTestCase
     public function test_post_without_csrf_is_rejected(): void
     {
         $r = $this->app->handle(new Request('POST', '/install', [], ['step' => '1']));
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
         $this->assertStringContainsString('data-step="1"', $this->get()->body);
     }
 

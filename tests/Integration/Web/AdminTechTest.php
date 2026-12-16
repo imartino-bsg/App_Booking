@@ -142,7 +142,7 @@ final class AdminTechTest extends WebTestCase
 
         $r = $this->request('POST', '/admin/tecnico', ['_csrf' => 'sbagliato'] + $this->formData());
 
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
         $this->assertFileDoesNotExist($this->dataDir() . '/config.php');
     }
 

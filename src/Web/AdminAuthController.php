@@ -52,7 +52,7 @@ final class AdminAuthController
         ], $status);
 
         if (!$this->csrf->check($this->token($r))) {
-            return $form('Sessione scaduta. Riprova.', 400);
+            return $form('Sessione scaduta. Riprova.', 403);
         }
         try {
             $user = $this->auth->attempt($email, (string) ($r->body['password'] ?? ''), $r->ip);
@@ -68,9 +68,15 @@ final class AdminAuthController
 
     public function logout(Request $r): Response
     {
-        if ($this->csrf->check($this->token($r))) {
-            $this->auth->logout();
+        if (!$this->csrf->check($this->token($r))) {
+            // Come gli altri POST: 403 con un messaggio, la sessione resta aperta.
+            return $this->page('errors/message', 'Sessione scaduta', [
+                'heading' => 'Sessione scaduta: ricarica la pagina e riprova.',
+                'linkText' => "Torna all'area riservata",
+                'linkHref' => $this->basePath . '/admin',
+            ], 403);
         }
+        $this->auth->logout();
 
         return Response::redirect($this->basePath . '/admin/login');
     }
@@ -83,7 +89,7 @@ final class AdminAuthController
     public function resetRequest(Request $r): Response
     {
         if (!$this->csrf->check($this->token($r))) {
-            return $this->page('admin/password-reset', 'Password dimenticata', ['sent' => false, 'error' => 'Sessione scaduta. Riprova.'], 400);
+            return $this->page('admin/password-reset', 'Password dimenticata', ['sent' => false, 'error' => 'Sessione scaduta. Riprova.'], 403);
         }
         // Ricerca dell'account, token ed email dopo l'invio della risposta: stessa pagina e stessi tempi per un
         // account esistente o no, e per un invio riuscito o fallito.
@@ -110,7 +116,7 @@ final class AdminAuthController
     {
         $token = (string) ($r->body['token'] ?? '');
         if (!$this->csrf->check($this->token($r))) {
-            return $this->resetPage($token, true, 'Sessione scaduta. Riprova.', 400);
+            return $this->resetPage($token, true, 'Sessione scaduta. Riprova.', 403);
         }
         $password = (string) ($r->body['password'] ?? '');
         if ($password !== (string) ($r->body['password2'] ?? '')) {

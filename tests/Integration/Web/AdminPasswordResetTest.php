@@ -50,7 +50,7 @@ final class AdminPasswordResetTest extends WebTestCase
     {
         foreach ([[], ['_csrf' => 'sbagliato'], ['_csrf' => ['x']]] as $token) {
             $r = $this->request('POST', '/admin/password-reset', $token + ['email' => 'titolare@salone.test'], runDeferred: false);
-            $this->assertSame(400, $r->status);
+            $this->assertSame(403, $r->status);
             $this->assertStringContainsString('Sessione scaduta. Riprova.', $r->body);
             $this->assertSame(0, $this->app()->afterResponse()->pending());
         }
@@ -65,7 +65,7 @@ final class AdminPasswordResetTest extends WebTestCase
         $hash = self::$db->value('SELECT password_hash FROM admin_users');
 
         $r = $this->request('POST', '/admin/reset', ['_csrf' => 'sbagliato', 'token' => $m[1], 'password' => 'nuovapassword1', 'password2' => 'nuovapassword1']);
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
         $this->assertStringContainsString('Sessione scaduta. Riprova.', $r->body);
         $this->assertSame($hash, self::$db->value('SELECT password_hash FROM admin_users'));
         $this->assertTrue($this->app()->adminAuth()->resetTokenValid($m[1]));

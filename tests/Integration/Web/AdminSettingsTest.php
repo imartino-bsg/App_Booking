@@ -96,7 +96,7 @@ final class AdminSettingsTest extends WebTestCase
             $this->assertSame(200, $this->request('GET', self::BASE . $s)->status, $s);
         }
         $r = $this->request('POST', self::BASE . 'regole', ['grid_minutes' => '30']);
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
         $this->assertSame('15', $this->app()->settings()->get('grid_minutes'));
     }
 
@@ -303,7 +303,7 @@ final class AdminSettingsTest extends WebTestCase
         $this->assertStringNotContainsString('Finita da poco', $body);
         $this->assertStringContainsString('Elimina', $body);
 
-        $this->assertSame(400, $this->request('POST', self::BASE . 'chiusure', ['action' => 'delete', 'id' => (string) $ongoing])->status);
+        $this->assertSame(403, $this->request('POST', self::BASE . 'chiusure', ['action' => 'delete', 'id' => (string) $ongoing])->status);
         $this->assertNotNull($repo->findClosure($ongoing, $tz));
 
         $this->assertSaved($this->post('chiusure', ['action' => 'delete', 'id' => (string) $ongoing]), 'chiusure');
