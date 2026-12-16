@@ -86,11 +86,13 @@ final class BookingApiController
         $last = $now->setTimezone($this->tz())->setTime(0, 0)->modify('+' . $rules->maxWindowDays . ' days')->format('Y-m-d');
         $minutes = CatalogSelection::totalMinutes($sel['services']);
 
+        // Tutte le giornate con un numero fisso di query, non una tornata di query per giorno.
+        $contexts = $sel['candidateIds'] === [] ? [] : $this->loader->loadRange($from, $count, $sel['candidateIds']);
         $days = [];
         for ($i = 0; $i < $count; $i++) {
-            $day = $from->modify('+' . $i . ' days');
-            $key = $day->format('Y-m-d');
-            $available = $key >= $first && $key <= $last && $this->freeSlots($day, $sel['candidateIds'], $minutes, $rules, $now) !== [];
+            $key = $from->modify('+' . $i . ' days')->format('Y-m-d');
+            $available = $key >= $first && $key <= $last && isset($contexts[$i])
+                && $this->calculator->slotsFor($contexts[$i], $minutes, $rules, $now) !== [];
             $days[] = ['date' => $key, 'available' => $available];
         }
 

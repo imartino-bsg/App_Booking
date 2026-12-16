@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration\Catalog;
 
+use App\Booking\NotFound;
 use App\Catalog\Operator;
 use App\Catalog\OperatorRepository;
 use App\Catalog\Service;
@@ -117,5 +118,26 @@ final class CatalogTest extends DbTestCase
         $r = (new WeeklyRange(3, '09:30', '24:00'))->toRange($date);
         $this->assertSame('2026-12-16 09:30', $r->start->format('Y-m-d H:i'));
         $this->assertSame('2026-12-17 00:00', $r->end->format('Y-m-d H:i'));
+    }
+
+    public function test_saving_a_service_with_unknown_id_throws_not_found(): void
+    {
+        $this->expectException(NotFound::class);
+        $this->services->save(new Service(999, 'Taglio', 'Fantasma', 30, null, true, 0));
+    }
+
+    public function test_saving_an_operator_with_unknown_id_throws_not_found(): void
+    {
+        $this->expectException(NotFound::class);
+        $this->operators->save(new Operator(999, 'Fantasma', null, true, 0, []));
+    }
+
+    public function test_saving_unchanged_existing_rows_is_not_an_error(): void
+    {
+        $id = $this->service('Taglio');
+        $s = $this->services->findByIds([$id])[$id];
+        $this->assertSame($id, $this->services->save($s));
+        $op = $this->operator('Giulia', [$id]);
+        $this->assertSame($op, $this->operators->save($this->operators->findById($op)));
     }
 }

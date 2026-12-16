@@ -14,6 +14,9 @@ use App\Schedule\DayContextLoader;
 use App\Schedule\ScheduleRepository;
 use DateTimeImmutable;
 use DateTimeZone;
+use App\Availability\DayContext;
+use App\Db\Database;
+use Tests\Support\CountingPdo;
 use Tests\Support\DbTestCase;
 
 final class DayContextLoaderTest extends DbTestCase
@@ -145,5 +148,84 @@ final class DayContextLoaderTest extends DbTestCase
         $id = $this->schedule->addClosure(new Closure(null, null, $this->at('2026-12-24 00:00'), $this->at('2026-12-25 00:00'), null));
         $this->schedule->deleteClosure($id);
         $this->assertSame([], $this->schedule->closuresBetween($this->at('2026-12-01'), $this->at('2027-01-01')));
+    }
+
+    /** Giornata in forma confrontabile: apertura, chiusure del salone, turni, impegni e conteggi per operatore. */
+    private function dump(DayContext $c): array
+    {
+        return [
+            'date' => $c->date->format('Y-m-d H:i'),
+            'opening' => array_map([$this, 'fmt'], $c->opening),
+            'closures' => array_map([$this, 'fmt'], $c->salonClosures),
+            'operators' => array_map(fn ($o) => [
+                'id' => $o->operatorId,
+                'shifts' => array_map([$this, 'fmt'], $o->shifts),
+                'busy' => array_map([$this, 'fmt'], $o->busy),
+                'count' => $o->appointmentCount,
+            ], $c->operators),
+        ];
+    }
+
+    /** @return array{0:int,1:int,2:int} operatori A e B e un appuntamento di A da escludere */
+    private function seedWeek(): array
+    {
+        $a = $this->operator('A', 1);
+        $b = $this->operator('B', 2);
+        $this->operator('C', 3);
+        $this->schedule->saveOpeningHours([new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00'), new WeeklyRange(3, '14:00', '19:00'), new WeeklyRange(5, '10:00', '18:00')]);
+        $this->operators->saveShifts($a, [new WeeklyRange(2, '09:00', '19:00'), new WeeklyRange(3, '09:00', '13:00')]);
+        $this->operators->saveShifts($b, [new WeeklyRange(3, '14:00', '19:00'), new WeeklyRange(5, '10:00', '18:00')]);
+        $this->appointment($a, '2026-12-15 09:00:00', '2026-12-15 10:00:00');
+        $this->appointment($a, '2026-12-15 23:30:00', '2026-12-16 00:30:00'); // a cavallo della mezzanotte
+        $excluded = $this->appointment($a, '2026-12-16 11:00:00', '2026-12-16 12:00:00');
+        $this->appointment($a, '2026-12-16 09:00:00', '2026-12-16 10:00:00', 'cancelled');
+        $this->appointment($b, '2026-12-18 10:00:00', '2026-12-18 11:00:00');
+        $this->schedule->addClosure(new Closure(null, null, $this->at('2026-12-17 12:00'), $this->at('2026-12-19 00:00'), 'Chiuso'));
+        $this->schedule->addClosure(new Closure(null, $b, $this->at('2026-12-16 15:00'), $this->at('2026-12-16 16:00'), 'Medico'));
+
+        return [$a, $b, $excluded];
+    }
+
+    public function test_load_range_matches_day_by_day_loading(): void
+    {
+        [$a, $b, $excluded] = $this->seedWeek();
+        foreach ([null, $excluded] as $exclude) {
+            $range = $this->loader->loadRange($this->at('2026-12-14'), 7, [$b, $a], $exclude);
+            $this->assertCount(7, $range);
+            for ($i = 0; $i < 7; $i++) {
+                $day = $this->at('2026-12-14')->modify("+$i days");
+                $this->assertSame($this->dump($this->loader->load($day, [$b, $a], $exclude)), $this->dump($range[$i]), $day->format('Y-m-d'));
+            }
+        }
+        $wed = $this->dump($this->loader->loadRange($this->at('2026-12-14'), 7, [$a, $b])[2]);
+        $this->assertSame(['2026-12-15 23:30/2026-12-16 00:30', '2026-12-16 11:00/2026-12-16 12:00'], $wed['operators'][0]['busy']);
+        $this->assertSame(1, $wed['operators'][0]['count']);
+        $this->assertSame(['2026-12-16 15:00/2026-12-16 16:00'], $wed['operators'][1]['busy']);
+    }
+
+    public function test_load_range_uses_a_constant_number_of_queries(): void
+    {
+        [$a, $b] = $this->seedWeek();
+        $pdo = new CountingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        $db = new Database($pdo);
+        $loader = new DayContextLoader(new OperatorRepository($db), new ScheduleRepository($db), new AppointmentRepository($db), 'Europe/Rome');
+
+        $loader->loadRange($this->at('2026-12-14'), 2, [$a, $b]);
+        $two = $pdo->prepared;
+        $pdo->prepared = 0;
+        $loader->loadRange($this->at('2026-12-14'), 31, [$a, $b]);
+        $this->assertSame($two, $pdo->prepared);
+    }
+
+    public function test_count_for_day_can_exclude_the_appointment_being_edited(): void
+    {
+        $op = $this->operator();
+        $this->appointment($op, '2026-12-16 09:00:00', '2026-12-16 10:00:00');
+        $edited = $this->appointment($op, '2026-12-16 11:00:00', '2026-12-16 12:00:00');
+        $repo = new AppointmentRepository(self::$db);
+
+        $this->assertSame(2, $repo->countForDay($op, $this->at('2026-12-16 15:00')));
+        $this->assertSame(1, $repo->countForDay($op, $this->at('2026-12-16 15:00'), $edited));
+        $this->assertSame(1, $this->loader->load($this->at('2026-12-16'), [$op], $edited)->operators[0]->appointmentCount);
     }
 }

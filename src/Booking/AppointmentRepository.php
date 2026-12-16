@@ -36,16 +36,65 @@ final class AppointmentRepository
         );
     }
 
-    /** Appuntamenti confermati che iniziano nella giornata di $date. */
-    public function countForDay(int $operatorId, DateTimeImmutable $date): int
+    /** Appuntamenti confermati che iniziano nella giornata di $date, senza $excludeId (l'appuntamento in modifica). */
+    public function countForDay(int $operatorId, DateTimeImmutable $date, ?int $excludeId = null): int
     {
         $start = $date->setTime(0, 0);
-        $end = $start->modify('+1 day')->setTime(0, 0);
-        return (int) $this->db->value(
-            "SELECT COUNT(*) FROM appointments
-             WHERE operator_id = ? AND status = 'confirmed' AND start_at >= ? AND start_at < ?",
-            [$operatorId, $start->format(self::FORMAT), $end->format(self::FORMAT)]
-        );
+
+        return $this->countsByDay([$operatorId], $start, $start->modify('+1 day')->setTime(0, 0), $excludeId)[$operatorId][$start->format('Y-m-d')] ?? 0;
+    }
+
+    /**
+     * Confermati degli operatori che si sovrappongono a [from, to), nel fuso di $from, con una sola query.
+     * @param array<int> $operatorIds
+     * @return array<int, list<TimeRange>> per operatore, in ordine di inizio
+     */
+    public function busyByOperator(array $operatorIds, DateTimeImmutable $from, DateTimeImmutable $to, ?int $excludeId = null): array
+    {
+        if ($operatorIds === []) {
+            return [];
+        }
+        $in = implode(', ', array_fill(0, count($operatorIds), '?'));
+        $sql = "SELECT operator_id, start_at, end_at FROM appointments
+                WHERE operator_id IN ($in) AND status = 'confirmed' AND start_at < ? AND end_at > ?";
+        $params = [...array_values($operatorIds), $to->format(self::FORMAT), $from->format(self::FORMAT)];
+        if ($excludeId !== null) {
+            $sql .= ' AND id <> ?';
+            $params[] = $excludeId;
+        }
+        $tz = $from->getTimezone();
+        $out = [];
+        foreach ($this->db->all($sql . ' ORDER BY start_at, id', $params) as $r) {
+            $out[(int) $r['operator_id']][] = new TimeRange(new DateTimeImmutable($r['start_at'], $tz), new DateTimeImmutable($r['end_at'], $tz));
+        }
+
+        return $out;
+    }
+
+    /**
+     * Confermati che iniziano in [from, to), contati per operatore e giorno ('Y-m-d'), con una sola query.
+     * @param array<int> $operatorIds
+     * @return array<int, array<string, int>>
+     */
+    public function countsByDay(array $operatorIds, DateTimeImmutable $from, DateTimeImmutable $to, ?int $excludeId = null): array
+    {
+        if ($operatorIds === []) {
+            return [];
+        }
+        $in = implode(', ', array_fill(0, count($operatorIds), '?'));
+        $sql = "SELECT operator_id, DATE(start_at) AS day, COUNT(*) AS n FROM appointments
+                WHERE operator_id IN ($in) AND status = 'confirmed' AND start_at >= ? AND start_at < ?";
+        $params = [...array_values($operatorIds), $from->format(self::FORMAT), $to->format(self::FORMAT)];
+        if ($excludeId !== null) {
+            $sql .= ' AND id <> ?';
+            $params[] = $excludeId;
+        }
+        $out = [];
+        foreach ($this->db->all($sql . ' GROUP BY operator_id, DATE(start_at)', $params) as $r) {
+            $out[(int) $r['operator_id']][(string) $r['day']] = (int) $r['n'];
+        }
+
+        return $out;
     }
 
     public function findById(int $id): ?Appointment

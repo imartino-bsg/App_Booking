@@ -27,49 +27,69 @@ final class DayContextLoader
     /** @param array<int> $operatorIds */
     public function load(DateTimeImmutable $date, array $operatorIds, ?int $excludeAppointmentId = null): DayContext
     {
-        $dayStart = $date->setTimezone(new DateTimeZone($this->timezone))->setTime(0, 0);
-        $dayEnd = $dayStart->modify('+1 day')->setTime(0, 0);
-        $weekday = (int) $dayStart->format('N');
-        $onDay = static fn (WeeklyRange $r): bool => $r->weekday === $weekday;
+        return $this->loadRange($date, 1, $operatorIds, $excludeAppointmentId)[0];
+    }
 
-        $opening = array_map(
-            static fn (WeeklyRange $r) => $r->toRange($dayStart),
-            array_values(array_filter($this->schedule->openingHours(), $onDay))
-        );
-
-        $salonClosures = [];
-        $operatorClosures = [];
-        foreach ($this->schedule->closuresBetween($dayStart, $dayEnd) as $c) {
-            $clipped = new TimeRange(max($c->start, $dayStart), min($c->end, $dayEnd));
-            if ($c->operatorId === null) {
-                $salonClosures[] = $clipped;
-            } else {
-                $operatorClosures[$c->operatorId][] = $clipped;
-            }
+    /**
+     * $days giornate consecutive da quella di $from, con un numero di query che non dipende da $days.
+     * @param array<int> $operatorIds
+     * @return list<DayContext>
+     */
+    public function loadRange(DateTimeImmutable $from, int $days, array $operatorIds, ?int $excludeAppointmentId = null): array
+    {
+        $first = $from->setTimezone(new DateTimeZone($this->timezone))->setTime(0, 0);
+        $starts = [];
+        for ($i = 0; $i < max(1, $days); $i++) {
+            $starts[] = $first->modify('+' . $i . ' days')->setTime(0, 0);
         }
+        $rangeEnd = end($starts)->modify('+1 day')->setTime(0, 0);
 
         $wanted = array_flip(array_map('intval', $operatorIds));
-        $days = [];
-        foreach ($this->operators->all() as $op) {
-            if (!isset($wanted[$op->id])) {
-                continue;
+        $operators = array_values(array_filter($this->operators->all(), static fn ($op): bool => isset($wanted[$op->id])));
+        $ids = array_map(static fn ($op): int => (int) $op->id, $operators);
+        $openingHours = $this->schedule->openingHours();
+        $closures = $this->schedule->closuresBetween($first, $rangeEnd);
+        $shifts = $this->operators->shiftsFor($ids);
+        $busy = $this->appointments->busyByOperator($ids, $first, $rangeEnd, $excludeAppointmentId);
+        $counts = $this->appointments->countsByDay($ids, $first, $rangeEnd, $excludeAppointmentId);
+
+        $out = [];
+        foreach ($starts as $dayStart) {
+            $dayEnd = $dayStart->modify('+1 day')->setTime(0, 0);
+            $weekday = (int) $dayStart->format('N');
+            $onDay = static fn (WeeklyRange $r): array => $r->weekday === $weekday ? [$r->toRange($dayStart)] : [];
+            $overlaps = static fn (TimeRange $r): bool => $r->start < $dayEnd && $r->end > $dayStart;
+
+            $salonClosures = [];
+            $operatorClosures = [];
+            foreach ($closures as $c) {
+                if ($c->start >= $dayEnd || $c->end <= $dayStart) {
+                    continue;
+                }
+                $clipped = new TimeRange(max($c->start, $dayStart), min($c->end, $dayEnd));
+                if ($c->operatorId === null) {
+                    $salonClosures[] = $clipped;
+                } else {
+                    $operatorClosures[$c->operatorId][] = $clipped;
+                }
             }
-            $shifts = array_map(
-                static fn (WeeklyRange $r) => $r->toRange($dayStart),
-                array_values(array_filter($this->operators->shifts($op->id), $onDay))
-            );
-            $busy = array_merge(
-                $this->appointments->busyRanges($op->id, $dayStart, $dayEnd, $excludeAppointmentId),
-                $operatorClosures[$op->id] ?? []
-            );
-            $days[] = new OperatorDay(
-                $op->id,
-                $shifts,
-                $busy,
-                $this->appointments->countForDay($op->id, $dayStart)
-            );
+
+            $operatorDays = [];
+            foreach ($operators as $op) {
+                $operatorDays[] = new OperatorDay(
+                    (int) $op->id,
+                    array_merge(...array_map($onDay, $shifts[$op->id] ?? [])),
+                    array_merge(
+                        array_values(array_filter($busy[$op->id] ?? [], $overlaps)),
+                        $operatorClosures[$op->id] ?? []
+                    ),
+                    $counts[$op->id][$dayStart->format('Y-m-d')] ?? 0
+                );
+            }
+
+            $out[] = new DayContext($dayStart, array_merge(...array_map($onDay, $openingHours)), $salonClosures, $operatorDays);
         }
 
-        return new DayContext($dayStart, $opening, $salonClosures, $days);
+        return $out;
     }
 }

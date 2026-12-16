@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Catalog;
 
+use App\Booking\NotFound;
 use App\Db\Database;
 
 /** I metodi che scrivono più tabelle non aprono transazioni: se serve, le apre il chiamante. */
@@ -44,6 +45,7 @@ final class OperatorRepository
         ));
     }
 
+    /** @throws NotFound se $o->id non esiste */
     public function save(Operator $o): int
     {
         $row = [
@@ -56,6 +58,9 @@ final class OperatorRepository
             $id = $this->db->insert('operators', $row);
         } else {
             $id = $o->id;
+            if ($this->db->value('SELECT 1 FROM operators WHERE id = ?', [$id]) === null) {
+                throw new NotFound();
+            }
             $this->db->update('operators', $row, ['id' => $id]);
         }
         $this->db->exec('DELETE FROM operator_services WHERE operator_id = ?', [$id]);
@@ -80,6 +85,28 @@ final class OperatorRepository
                 [$operatorId]
             )
         );
+    }
+
+    /**
+     * Turni di più operatori con una sola query.
+     * @param array<int> $operatorIds
+     * @return array<int, list<WeeklyRange>>
+     */
+    public function shiftsFor(array $operatorIds): array
+    {
+        if ($operatorIds === []) {
+            return [];
+        }
+        $in = implode(', ', array_fill(0, count($operatorIds), '?'));
+        $out = [];
+        foreach ($this->db->all(
+            "SELECT operator_id, weekday, start_time, end_time FROM operator_shifts WHERE operator_id IN ($in) ORDER BY weekday, start_time",
+            array_values($operatorIds)
+        ) as $r) {
+            $out[(int) $r['operator_id']][] = new WeeklyRange((int) $r['weekday'], (string) $r['start_time'], (string) $r['end_time']);
+        }
+
+        return $out;
     }
 
     /** @param array<WeeklyRange> $ranges */

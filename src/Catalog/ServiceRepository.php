@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Catalog;
 
+use App\Booking\NotFound;
 use App\Db\Database;
 
 final class ServiceRepository
@@ -45,6 +46,7 @@ final class ServiceRepository
         return $out;
     }
 
+    /** @throws NotFound se $s->id non esiste */
     public function save(Service $s): int
     {
         $row = [
@@ -57,6 +59,9 @@ final class ServiceRepository
         ];
         if ($s->id === null) {
             return $this->db->insert('services', $row);
+        }
+        if ($this->db->value('SELECT 1 FROM services WHERE id = ?', [$s->id]) === null) {
+            throw new NotFound();
         }
         $this->db->update('services', $row, ['id' => $s->id]);
         return $s->id;
