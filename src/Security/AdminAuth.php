@@ -15,11 +15,12 @@ use InvalidArgumentException;
 final class AdminAuth
 {
     public const MIN_PASSWORD = 10;
+    /** Errori in 15 minuti per la stessa email dallo stesso indirizzo IP, poi quell'indirizzo è bloccato. */
     private const MAX_FAILURES = 5;
+    /** Errori in 15 minuti per la stessa email da tutti gli indirizzi insieme, poi è bloccata per tutti. */
+    private const MAX_FAILURES_PER_EMAIL = 50;
     private const WINDOW_MINUTES = 15;
     private const RESET_MINUTES = 60;
-    /** Una nuova richiesta di reset entro questi minuti dalla precedente viene ignorata in silenzio. */
-    private const RESET_COOLDOWN_MINUTES = 5;
     private const SESSION_KEY = 'admin_user_id';
     /** Impronta della password con cui si è fatto l'accesso: se la password cambia, la sessione non vale più. */
     private const SESSION_PASSWORD = 'admin_password_mark';
@@ -35,14 +36,22 @@ final class AdminAuth
         private readonly View $view,
         private readonly InstallConfig $config,
         private readonly Clock $clock,
+        /** Attesa massima del lock per email (GET_LOCK): chi non lo ottiene in tempo è trattato come bloccato. */
+        private readonly int $lockSeconds = 5,
     ) {
     }
 
     /**
-     * Il tentativo viene registrato prima di verificare la password e poi si conta la sua posizione tra quelli degli
-     * ultimi 15 minuti: due richieste parallele si vedono a vicenda, quindi oltre il quinto nessuna arriva a provare
-     * la password. Un tentativo bloccato toglie la sua riga (non allunga il blocco); un accesso riuscito le toglie tutte.
-     * @throws TooManyAttempts dopo 5 errori in 15 minuti per la stessa email, anche con la password giusta
+     * Blocco (R23): 5 errori in 15 minuti per la coppia email + indirizzo IP bloccano quell'indirizzo; 50 errori in
+     * 15 minuti per l'email, da qualunque indirizzo, la bloccano per tutti. Così un solo attaccante non tiene fuori il
+     * titolare, ma un attacco distribuito resta limitato.
+     *
+     * Registrazione e conteggio avvengono con un lock MySQL per email (GET_LOCK, rilasciato nel finally): richieste
+     * parallele per la stessa email entrano una alla volta, e ognuna conta la riga già scritta (autocommit) dalle
+     * precedenti, quindi nessuna supera i limiti. Il tentativo è registrato prima di verificare la password; se va
+     * oltre un limite la riga viene tolta (un tentativo bloccato non allunga il blocco). Chi non ottiene il lock entro
+     * $lockSeconds è trattato come bloccato. Un accesso riuscito toglie gli errori del proprio indirizzo.
+     * @throws TooManyAttempts oltre i limiti, anche con la password giusta
      */
     public function attempt(string $email, string $password, string $ip): ?AdminUser
     {
@@ -53,18 +62,7 @@ final class AdminAuth
             password_verify($password, self::DUMMY_HASH);
             return null;
         }
-        $now = $this->clock->now();
-        $since = $now->modify('-' . self::WINDOW_MINUTES . ' minutes');
-
-        $attemptId = $this->db->insert('login_attempts', ['email' => $email, 'ip' => $ip, 'attempted_at' => self::fmt($now)]);
-        $position = (int) $this->db->value(
-            'SELECT COUNT(*) FROM login_attempts WHERE email = ? AND attempted_at > ? AND id <= ?',
-            [$email, self::fmt($since), $attemptId]
-        );
-        if ($position > self::MAX_FAILURES) {
-            $this->db->exec('DELETE FROM login_attempts WHERE id = ?', [$attemptId]);
-            throw new TooManyAttempts('Troppi tentativi di accesso.');
-        }
+        $this->recordAttempt($email, $ip);
 
         $row = $this->db->one('SELECT id, email, password_hash, role FROM admin_users WHERE email = ?', [$email]);
         // Verifica sempre un hash, per non rivelare con i tempi quali email esistono.
@@ -75,13 +73,46 @@ final class AdminAuth
             return null; // la riga del tentativo resta: è un errore
         }
 
-        $this->db->exec('DELETE FROM login_attempts WHERE email = ?', [$email]);
+        $this->db->exec('DELETE FROM login_attempts WHERE email = ? AND ip = ?', [$email, $ip]);
         $this->session->regenerate();
         $this->session->remove(Csrf::SESSION_KEY); // nuovo token CSRF per la sessione autenticata
         $this->session->set(self::SESSION_KEY, (int) $row['id']);
         $this->session->set(self::SESSION_PASSWORD, self::passwordMark((string) $row['password_hash']));
 
         return new AdminUser((int) $row['id'], (string) $row['email'], Role::from((string) $row['role']));
+    }
+
+    /** Toglie i tentativi più vecchi della finestra di blocco (pseudo-cron); restituisce quante righe ha tolto. */
+    public function purgeAttempts(\DateTimeImmutable $now): int
+    {
+        return $this->db->exec(
+            'DELETE FROM login_attempts WHERE attempted_at <= ?',
+            [self::fmt($now->modify('-' . self::WINDOW_MINUTES . ' minutes'))]
+        );
+    }
+
+    /** @throws TooManyAttempts lock non ottenuto o limiti superati (la riga appena scritta viene tolta) */
+    private function recordAttempt(string $email, string $ip): void
+    {
+        $lock = 'login:' . sha1($email);
+        if ((int) $this->db->value('SELECT GET_LOCK(?, ?)', [$lock, $this->lockSeconds]) !== 1) {
+            throw new TooManyAttempts('Troppi tentativi di accesso.');
+        }
+        try {
+            $now = $this->clock->now();
+            $attemptId = $this->db->insert('login_attempts', ['email' => $email, 'ip' => $ip, 'attempted_at' => self::fmt($now)]);
+            $counts = $this->db->one(
+                'SELECT COUNT(*) AS email_total, COALESCE(SUM(ip = ?), 0) AS from_ip
+                 FROM login_attempts WHERE email = ? AND attempted_at > ?',
+                [$ip, $email, self::fmt($now->modify('-' . self::WINDOW_MINUTES . ' minutes'))]
+            );
+            if ((int) $counts['from_ip'] > self::MAX_FAILURES || (int) $counts['email_total'] > self::MAX_FAILURES_PER_EMAIL) {
+                $this->db->exec('DELETE FROM login_attempts WHERE id = ?', [$attemptId]);
+                throw new TooManyAttempts('Troppi tentativi di accesso.');
+            }
+        } finally {
+            $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+        }
     }
 
     public function current(): ?AdminUser
@@ -121,9 +152,9 @@ final class AdminAuth
     }
 
     /**
-     * Email sconosciuta: nessun errore e nessuna email (non riveliamo quali account esistono). Una richiesta entro
-     * 5 minuti dalla precedente non manda nulla e lascia valido il link già inviato: la scadenza del link (richiesta
-     * + 60 minuti) dice quando è stata fatta, e l'UPDATE condizionale vale anche per richieste parallele.
+     * Email sconosciuta: nessun errore e nessuna email (non riveliamo quali account esistono). Finché il link già
+     * inviato è valido (60 minuti) una nuova richiesta non manda nulla e non lo annulla: così nessuno può invalidare
+     * di continuo i link del titolare. L'UPDATE condizionale vale anche per richieste parallele.
      * Va chiamato dopo l'invio della risposta (AdminAuthController lo accoda), così i tempi sono uguali in ogni caso.
      */
     public function startReset(string $email): void
@@ -138,11 +169,11 @@ final class AdminAuth
         }
         $token = bin2hex(random_bytes(32));
         $now = $this->clock->now();
-        $latestAllowed = $now->modify('+' . (self::RESET_MINUTES - self::RESET_COOLDOWN_MINUTES) . ' minutes');
+        // Il link è valido fino a reset_expires_at compreso (vedi completeReset): uno nuovo solo dopo.
         $claimed = $this->db->exec(
             'UPDATE admin_users SET reset_token_hash = ?, reset_expires_at = ?
-             WHERE id = ? AND (reset_expires_at IS NULL OR reset_expires_at <= ?)',
-            [hash('sha256', $token), self::fmt($now->modify('+' . self::RESET_MINUTES . ' minutes')), (int) $row['id'], self::fmt($latestAllowed)]
+             WHERE id = ? AND (reset_expires_at IS NULL OR reset_expires_at < ?)',
+            [hash('sha256', $token), self::fmt($now->modify('+' . self::RESET_MINUTES . ' minutes')), (int) $row['id'], self::fmt($now)]
         );
         if ($claimed !== 1) {
             return;

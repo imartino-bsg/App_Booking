@@ -6,6 +6,7 @@ namespace App\Notify;
 
 use App\Config\Settings;
 use DateTimeImmutable;
+use Throwable;
 
 /** Cron "a richiesta" per gli hosting senza cron: al massimo una esecuzione ogni $intervalSeconds. */
 final class PseudoCron
@@ -15,6 +16,8 @@ final class PseudoCron
         private readonly Settings $settings,
         private readonly string $lockFile,
         private readonly int $intervalSeconds = 300,
+        /** @var list<callable(DateTimeImmutable):void> pulizie eseguite dopo i promemoria, dentro il lock */
+        private readonly array $housekeeping = [],
     ) {
     }
 
@@ -57,8 +60,16 @@ final class PseudoCron
                     return null;
                 }
                 $this->settings->set('cron_last_run', (string) $now->getTimestamp());
+                $sent = $this->scheduler->run($now);
+                foreach ($this->housekeeping as $task) {
+                    try {
+                        $task($now);
+                    } catch (Throwable $e) {
+                        error_log('Pulizia del cron: ' . get_class($e) . ': ' . $e->getMessage());
+                    }
+                }
 
-                return $this->scheduler->run($now);
+                return $sent;
             } finally {
                 flock($handle, LOCK_UN);
             }

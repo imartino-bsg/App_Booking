@@ -87,44 +87,176 @@ final class AdminAuthTest extends DbTestCase
         $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
     }
 
-    /**
-     * $n richieste di accesso ravvicinate: ognuna, dopo la sua prima query, lascia passare per intero la successiva
-     * (connessione e sessione proprie) prima di continuare, come richieste parallele sul server. Col vecchio codice
-     * (conteggio, poi verifica, poi registrazione dell'errore) tutte vedevano 4 errori e verificavano la password.
-     * @param list<string> $results 'rifiutato' (password verificata e sbagliata), 'entrato', 'bloccato'
-     */
-    private function parallelAttempts(int $n, string $password, array &$results): void
+    /** Un tentativo con connessione e sessione proprie (lock senza attesa), come un'altra richiesta sul server. */
+    private function attemptOn(RacingPdo $pdo, string $password): string
     {
-        $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
-        if ($n > 1) {
-            $pdo->raceBeforeStatement(2, function () use ($n, $password, &$results): void {
-                $this->parallelAttempts($n - 1, $password, $results);
-            });
-        }
-        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock);
+        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock, 0);
         try {
-            $results[] = $auth->attempt('t@x.it', $password, '1.2.3.4') === null ? 'rifiutato' : 'entrato';
+            return $auth->attempt('t@x.it', $password, '1.2.3.4') === null ? 'rifiutato' : 'entrato';
         } catch (TooManyAttempts) {
-            $results[] = 'bloccato';
+            return 'bloccato';
         }
     }
 
-    public function test_parallel_attempts_cannot_go_past_five_failures(): void
+    /**
+     * Con 4 errori già registrati, mentre la nostra richiesta è nel punto indicato altre 5 richieste arrivano e
+     * finiscono. Col vecchio codice (conteggio, poi verifica, poi registrazione dell'errore), infilate dopo il
+     * conteggio, tutte vedevano 4 errori e provavano la password.
+     * @return list<string> esiti ordinati
+     */
+    private function racedAttempts(callable $arm): array
     {
         $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
         for ($i = 0; $i < 4; $i++) {
             $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
         }
-
         $results = [];
-        $this->parallelAttempts(6, 'sbagliata', $results);
+        $pdo = $this->racingConnection();
+        $arm($pdo, function () use (&$results): void {
+            for ($i = 0; $i < 5; $i++) {
+                $results[] = $this->attemptOn($this->racingConnection(), 'sbagliata');
+            }
+        });
+        $results[] = $this->attemptOn($pdo, 'sbagliata');
         sort($results);
 
-        // Solo un tentativo arriva alla verifica della password (il quinto); gli altri sono bloccati.
+        return $results;
+    }
+
+    public function test_requests_arriving_inside_the_critical_section_are_blocked(): void
+    {
+        // Subito dopo la nostra prima query (il lock): le altre trovano il lock preso.
+        $results = $this->racedAttempts(static fn (RacingPdo $pdo, \Closure $others) => $pdo->raceBeforeStatement(2, $others));
+
+        $this->assertSame(['bloccato', 'bloccato', 'bloccato', 'bloccato', 'bloccato', 'rifiutato'], $results);
+        $this->assertSame(5, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+    }
+
+    public function test_requests_arriving_before_our_password_check_count_our_attempt(): void
+    {
+        // Dopo il lock, prima della verifica della password: le altre vedono già il nostro quinto tentativo.
+        $results = $this->racedAttempts(static fn (RacingPdo $pdo, \Closure $others) => $pdo->raceBefore('SELECT id, email, password_hash, role', $others));
+
         $this->assertSame(['bloccato', 'bloccato', 'bloccato', 'bloccato', 'bloccato', 'rifiutato'], $results);
         $this->assertSame(5, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
         $this->expectException(TooManyAttempts::class);
         $this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4');
+    }
+
+    private static function lockName(string $email): string
+    {
+        return 'login:' . sha1($email);
+    }
+
+    private function racingConnection(): RacingPdo
+    {
+        return new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+    }
+
+    /**
+     * Registrazione e conteggio avvengono con il lock per email preso (GET_LOCK): un'altra richiesta per la stessa
+     * email non può inserire né contare finché la nostra riga non è scritta e contata, quindi l'intreccio "id più
+     * basso ancora non confermato" non può capitare.
+     */
+    public function test_attempt_is_recorded_and_counted_while_holding_the_per_email_lock(): void
+    {
+        $pdo = $this->racingConnection();
+        $connection = (int) $pdo->query('SELECT CONNECTION_ID()')->fetchColumn();
+        $seen = [];
+        $pdo->onEachStatement(function (string $sql) use (&$seen): void {
+            if (str_contains($sql, 'login_attempts')) {
+                $seen[] = [strtok($sql, ' '), self::$db->value('SELECT IS_USED_LOCK(?)', [self::lockName('t@x.it')])];
+            }
+        });
+        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock);
+
+        $this->assertNull($auth->attempt('T@x.it', 'sbagliata', '1.2.3.4'));
+
+        $this->assertContains(['INSERT', $connection], $seen);
+        $this->assertContains(['SELECT', $connection], $seen);
+        foreach ($seen as [$kind, $owner]) {
+            $this->assertSame($connection, $owner, "$kind su login_attempts fuori dal lock");
+        }
+        $this->assertNull(self::$db->value('SELECT IS_USED_LOCK(?)', [self::lockName('t@x.it')]), 'lock rilasciato');
+    }
+
+    public function test_attempt_is_blocked_without_recording_when_the_lock_is_busy(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $other = Database::connect(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        $this->assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', [self::lockName('t@x.it')]));
+        try {
+            $auth = new AdminAuth(self::$db, Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock, 0);
+            try {
+                $auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4');
+                $this->fail('atteso TooManyAttempts');
+            } catch (TooManyAttempts) {
+            }
+            $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+        } finally {
+            $other->value('SELECT RELEASE_LOCK(?)', [self::lockName('t@x.it')]);
+        }
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
+    }
+
+    public function test_failures_from_one_address_do_not_lock_out_other_addresses(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $attacker = $this->makeAuth(Session::forTesting());
+        for ($i = 0; $i < 5; $i++) {
+            $attacker->attempt('t@x.it', 'sbagliata', '6.6.6.6');
+        }
+        try {
+            $attacker->attempt('t@x.it', 'passwordgiusta1', '6.6.6.6');
+            $this->fail('atteso TooManyAttempts per lo stesso indirizzo');
+        } catch (TooManyAttempts) {
+        }
+
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1'));
+        // L'accesso riuscito azzera solo i tentativi del proprio indirizzo: l'attaccante resta bloccato.
+        $this->assertSame(5, (int) self::$db->value("SELECT COUNT(*) FROM login_attempts WHERE ip = '6.6.6.6'"));
+        $this->expectException(TooManyAttempts::class);
+        $attacker->attempt('t@x.it', 'passwordgiusta1', '6.6.6.6');
+    }
+
+    private function seedFailures(int $count, string $at = '2026-12-15 09:50:00'): void
+    {
+        for ($i = 0; $i < $count; $i++) {
+            self::$db->insert('login_attempts', ['email' => 't@x.it', 'ip' => '10.0.' . intdiv($i, 4) . '.1', 'attempted_at' => $at]);
+        }
+    }
+
+    public function test_49_failures_spread_over_addresses_still_allow_a_new_address(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $this->seedFailures(49);
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1'));
+    }
+
+    public function test_50_failures_per_email_block_every_address(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $this->seedFailures(50);
+        try {
+            $this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1');
+            $this->fail('atteso TooManyAttempts per il tetto globale');
+        } catch (TooManyAttempts) {
+        }
+        $this->assertSame(50, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'), 'il tentativo bloccato non resta registrato');
+        // Il tetto vale 15 minuti come il blocco per indirizzo.
+        $this->clock->set('2026-12-15 10:05:00');
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1'));
+    }
+
+    public function test_purge_removes_attempts_older_than_the_window(): void
+    {
+        self::$db->insert('login_attempts', ['email' => 'a@x.it', 'ip' => '1.1.1.1', 'attempted_at' => '2026-12-15 09:44:59']);
+        self::$db->insert('login_attempts', ['email' => 'a@x.it', 'ip' => '1.1.1.1', 'attempted_at' => '2026-12-15 09:45:00']);
+        self::$db->insert('login_attempts', ['email' => 'a@x.it', 'ip' => '1.1.1.1', 'attempted_at' => '2026-12-15 09:45:01']);
+
+        $this->assertSame(2, $this->auth->purgeAttempts($this->clock->now()));
+
+        $this->assertSame(['2026-12-15 09:45:01'], array_column(self::$db->all('SELECT attempted_at FROM login_attempts'), 'attempted_at'));
     }
 
     public function test_blocked_attempts_do_not_extend_the_lockout(): void
@@ -252,21 +384,26 @@ final class AdminAuthTest extends DbTestCase
         $this->assertNotNull($phone->current());
     }
 
-    public function test_reset_request_is_ignored_within_five_minutes_of_the_last(): void
+    public function test_reset_request_is_ignored_while_the_previous_link_is_valid(): void
     {
         $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
         $this->auth->startReset('t@x.it');
         preg_match('~token=([0-9a-f]{64})~', $this->mailer->sent[0]['html'], $m);
 
-        $this->clock->set('2026-12-15 10:04:59');
-        $this->auth->startReset('t@x.it');
-        $this->assertCount(1, $this->mailer->sent);
-        $this->assertTrue($this->auth->resetTokenValid($m[1]), 'il primo link resta valido');
+        foreach (['2026-12-15 10:04:59', '2026-12-15 10:30:00', '2026-12-15 11:00:00'] as $at) {
+            $this->clock->set($at);
+            $this->auth->startReset('t@x.it');
+            $this->assertCount(1, $this->mailer->sent, "nessun nuovo link alle $at");
+            $this->assertTrue($this->auth->resetTokenValid($m[1]), "il link inviato resta valido alle $at");
+        }
 
-        $this->clock->set('2026-12-15 10:05:00');
+        // Scaduto il link (oltre i 60 minuti) una nuova richiesta ne manda uno nuovo.
+        $this->clock->set('2026-12-15 11:00:01');
+        $this->assertFalse($this->auth->resetTokenValid($m[1]));
         $this->auth->startReset('t@x.it');
         $this->assertCount(2, $this->mailer->sent);
-        $this->assertFalse($this->auth->resetTokenValid($m[1]), 'un nuovo link sostituisce il precedente');
+        preg_match('~token=([0-9a-f]{64})~', $this->mailer->sent[1]['html'], $m2);
+        $this->assertTrue($this->auth->resetTokenValid($m2[1]));
     }
 
     public function test_csrf_token_rotates_on_successful_login_only(): void

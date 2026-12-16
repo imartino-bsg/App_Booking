@@ -19,6 +19,8 @@ final class RacingPdo extends PDO
     private ?string $prefix = null;
     private int $statement = 0;
     private int $prepared = 0;
+    /** @var (Closure(string):void)|null */
+    private ?Closure $observer = null;
 
     public function raceBefore(string $sqlPrefix, Closure $other): void
     {
@@ -33,9 +35,18 @@ final class RacingPdo extends PDO
         $this->other = $other;
     }
 
+    /** Osservatore chiamato prima di preparare ogni istruzione, con il suo testo SQL. @param Closure(string):void $observer */
+    public function onEachStatement(Closure $observer): void
+    {
+        $this->observer = $observer;
+    }
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         $this->prepared++;
+        if ($this->observer !== null) {
+            ($this->observer)($query);
+        }
         $due = $this->prefix !== null ? str_starts_with($query, $this->prefix) : $this->prepared === $this->statement;
         if ($this->other !== null && $due) {
             $other = $this->other;

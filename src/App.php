@@ -296,8 +296,9 @@ final class App
     }
 
     /**
-     * Sostituisce l'archivio clienti (test, per esempio con un PDO che simula una corsa tra due richieste): i servizi
-     * e i controller già costruiti con quello precedente vengono rifatti.
+     * Solo per i test: sostituisce l'archivio clienti (per esempio con un PDO che simula una corsa tra due richieste).
+     * Vengono scartati e ricostruiti alla prossima richiesta CustomerAuth, BookingService e tutti i controller
+     * (servizi il cui nome finisce per "Controller"); gli altri servizi non usano l'archivio clienti.
      */
     public function useCustomers(CustomerRepository $c): void
     {
@@ -417,7 +418,9 @@ final class App
                 throw new RuntimeException("Cartella dati non creabile: {$dir}");
             }
 
-            return new PseudoCron($this->reminderScheduler(), $this->settings(), $dir . '/cron.lock');
+            return new PseudoCron($this->reminderScheduler(), $this->settings(), $dir . '/cron.lock', 300, [
+                fn (\DateTimeImmutable $now) => $this->adminAuth()->purgeAttempts($now), // tentativi di accesso scaduti
+            ]);
         });
     }
 

@@ -87,4 +87,15 @@ final class AdminPasswordResetTest extends WebTestCase
         $this->assertSame(302, $r->status);
         $this->assertSame('/admin/login', $r->headers['Location']);
     }
+
+    public function test_cron_run_purges_old_login_attempts(): void
+    {
+        // Ora fissa 15/12 08:00: le righe più vecchie di 15 minuti non servono più a nessun blocco.
+        self::$db->insert('login_attempts', ['email' => 'a@x.it', 'ip' => '1.1.1.1', 'attempted_at' => '2026-12-15 07:40:00']);
+        self::$db->insert('login_attempts', ['email' => 'a@x.it', 'ip' => '1.1.1.1', 'attempted_at' => '2026-12-15 07:50:00']);
+
+        $this->assertNotNull($this->app()->pseudoCron()->runNow($this->clock()->now()));
+
+        $this->assertSame(['2026-12-15 07:50:00'], array_column(self::$db->all('SELECT attempted_at FROM login_attempts'), 'attempted_at'));
+    }
 }

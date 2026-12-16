@@ -128,4 +128,28 @@ final class PseudoCronTest extends DbTestCase
 
         $this->assertSame([], $this->spy->calls);
     }
+
+    public function test_housekeeping_runs_inside_the_lock_and_a_failure_does_not_stop_the_run(): void
+    {
+        $calls = [];
+        $scheduler = new ReminderScheduler(new AppointmentRepository(self::$db), $this->spy, $this->settings);
+        $cron = new PseudoCron($scheduler, $this->settings, $this->lock, 300, [
+            static function (DateTimeImmutable $now): void {
+                throw new \RuntimeException('pulizia fallita');
+            },
+            function (DateTimeImmutable $now) use (&$calls): void {
+                $calls[] = $now->format('Y-m-d H:i');
+                // dentro il lock: un'altra esecuzione non parte
+                $this->assertFalse(flock($h = fopen($this->lock, 'c'), LOCK_EX | LOCK_NB));
+                fclose($h);
+            },
+        ]);
+        $old = ini_set('error_log', '/dev/null');
+        try {
+            $this->assertSame(0, $cron->runNow($this->now()));
+        } finally {
+            ini_set('error_log', (string) $old);
+        }
+        $this->assertSame(['2026-12-16 10:00'], $calls);
+    }
 }
