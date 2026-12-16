@@ -68,7 +68,7 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertSame('anna@example.com', $m['to']);
         $this->assertSame('Prenotazione confermata – Salone Giulia', $m['subject']);
         $this->assertSame('appuntamento.ics', $m['attachments'][0]['name']);
-        $this->assertSame('text/calendar', explode(';', $m['attachments'][0]['mime'])[0]);
+        $this->assertSame('text/calendar; charset=utf-8; method=PUBLISH', $m['attachments'][0]['mime']);
         foreach ([$m['html'], $m['text']] as $body) {
             $this->assertStringContainsString('mercoledì 16 dicembre 2026', $body);
             $this->assertStringContainsString('10:00', $body);

@@ -142,7 +142,7 @@ final class AccountController
         );
 
         return new Response(200, $body, [
-            'Content-Type' => 'text/calendar; charset=utf-8',
+            'Content-Type' => IcsGenerator::MIME,
             'Content-Disposition' => 'attachment; filename="appuntamento.ics"',
         ]);
     }

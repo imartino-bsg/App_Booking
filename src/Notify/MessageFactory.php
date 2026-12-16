@@ -57,7 +57,7 @@ final class MessageFactory
                     $this->domain(),
                     $this->timezone()
                 ),
-                'mime' => 'text/calendar',
+                'mime' => IcsGenerator::MIME,
             ];
         }
 

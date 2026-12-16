@@ -10,6 +10,9 @@ use DateTimeZone;
 
 final class IcsGenerator
 {
+    /** Tipo MIME coerente con METHOD:PUBLISH del calendario (alcuni client leggono il metodo dall'intestazione). */
+    public const MIME = 'text/calendar; charset=utf-8; method=PUBLISH';
+
     public function forAppointment(Appointment $a, string $salonName, string $address, string $domain, string $tz): string
     {
         $zone = new DateTimeZone($tz);

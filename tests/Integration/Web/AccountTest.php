@@ -197,7 +197,7 @@ final class AccountTest extends WebTestCase
         $r = $this->request('GET', '/account/appuntamenti/' . $mine . '.ics');
 
         $this->assertSame(200, $r->status);
-        $this->assertSame('text/calendar; charset=utf-8', $r->headers['Content-Type']);
+        $this->assertSame('text/calendar; charset=utf-8; method=PUBLISH', $r->headers['Content-Type']);
         $this->assertSame('attachment; filename="appuntamento.ics"', $r->headers['Content-Disposition']);
         $this->assertStringContainsString('BEGIN:VCALENDAR', $r->body);
         $this->assertStringContainsString('DTSTART:20261217T090000Z', $r->body);
