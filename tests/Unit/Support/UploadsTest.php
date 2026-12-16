@@ -13,19 +13,19 @@ final class UploadsTest extends TestCase
     public const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
     private string $dir;
+    private Uploads $uploads;
     /** @var list<string> */
     private array $tmp = [];
 
     protected function setUp(): void
     {
         $this->dir = sys_get_temp_dir() . '/uploads_' . bin2hex(random_bytes(5));
-        // I file di prova non sono "caricati" via HTTP: il passo di spostamento è sostituito.
-        Uploads::useMover(static fn (string $from, string $to): bool => rename($from, $to));
+        // I file di prova non sono "caricati" via HTTP: il passo di spostamento è sostituito (per questa istanza).
+        $this->uploads = new Uploads($this->dir, static fn (string $from, string $to): bool => rename($from, $to));
     }
 
     protected function tearDown(): void
     {
-        Uploads::useMover(null);
         foreach (glob($this->dir . '/*') ?: [] as $f) {
             unlink($f);
         }
@@ -53,27 +53,27 @@ final class UploadsTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Formato non supportato: usa JPG, PNG o WebP.');
-        Uploads::store($this->file('<?php echo 1;'), $this->dir);
+        $this->uploads->store($this->file('<?php echo 1;'));
     }
 
     public function test_rejects_oversized(): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Il file supera 5 MB.');
-        Uploads::store($this->file(base64_decode(self::PNG)), $this->dir, ['image/png'], 10);
+        $this->uploads->store($this->file(base64_decode(self::PNG)), ['image/png'], 10);
     }
 
     public function test_rejects_php_upload_size_error(): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Il file supera 5 MB.');
-        Uploads::store($this->file('', UPLOAD_ERR_INI_SIZE), $this->dir);
+        $this->uploads->store($this->file('', UPLOAD_ERR_INI_SIZE));
     }
 
     public function test_stores_with_random_name(): void
     {
-        $a = Uploads::store($this->file(base64_decode(self::PNG)), $this->dir);
-        $b = Uploads::store($this->file(base64_decode(self::PNG)), $this->dir);
+        $a = $this->uploads->store($this->file(base64_decode(self::PNG)));
+        $b = $this->uploads->store($this->file(base64_decode(self::PNG)));
 
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.png$/', $a);
         $this->assertNotSame($a, $b);
@@ -85,13 +85,28 @@ final class UploadsTest extends TestCase
     {
         $f = $this->file(base64_decode(self::PNG));
         $f['name'] = 'evil.php';
-        $this->assertStringEndsWith('.png', Uploads::store($f, $this->dir));
+        $this->assertStringEndsWith('.png', $this->uploads->store($f));
     }
 
     public function test_production_mover_refuses_files_not_uploaded_via_http(): void
     {
-        Uploads::useMover(null);
         $this->expectException(InvalidArgumentException::class);
-        Uploads::store($this->file(base64_decode(self::PNG)), $this->dir);
+        (new Uploads($this->dir))->store($this->file(base64_decode(self::PNG)));
+    }
+
+    public function test_delete_removes_only_generated_names_inside_the_folder(): void
+    {
+        $name = $this->uploads->store($this->file(base64_decode(self::PNG)));
+        $outside = tempnam(sys_get_temp_dir(), 'keep');
+        $this->tmp[] = $outside;
+        foreach ([null, '', '../' . basename($outside), basename($outside), 'abc.php'] as $bad) {
+            $this->uploads->delete($bad);
+        }
+        $this->assertFileExists($outside);
+        $this->assertFileExists($this->dir . '/' . $name);
+
+        $this->uploads->delete($name);
+        $this->assertFileDoesNotExist($this->dir . '/' . $name);
+        $this->uploads->delete($name); // già tolto: nessun errore
     }
 }

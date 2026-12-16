@@ -47,7 +47,7 @@ final class AdminTechController
         private readonly Database $db,
         private readonly Closure $mailerFactory,
         private readonly string $configPath,
-        private readonly string $uploadsDir,
+        private readonly Uploads $uploads,
         private readonly string $root,
         private readonly string $basePath,
     ) {
@@ -118,7 +118,7 @@ final class AdminTechController
         $google = ConfigForm::google($r->body, (string) $this->config->get('google.client_secret', ''));
         $old = $salon['old'] + $smtp['old'] + $google['old'];
 
-        if (($r->body['action'] ?? '') === 'test') {
+        if ($r->string('action') === 'test') {
             if ($smtp['errors'] !== []) {
                 return $this->render(['errors' => $smtp['errors'], 'old' => $old], 422);
             }
@@ -131,7 +131,7 @@ final class AdminTechController
         $upload = $r->files['logo'] ?? null;
         if ($errors === [] && is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             try {
-                $logo = Uploads::store($upload, $this->uploadsDir);
+                $logo = $this->uploads->store($upload);
             } catch (InvalidArgumentException $e) {
                 $errors['logo'] = $e->getMessage();
             }

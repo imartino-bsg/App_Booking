@@ -56,6 +56,7 @@ final class InstallController
         private readonly View $view,
         private readonly string $root,
         private readonly string $dataDir,
+        private readonly Uploads $uploads,
         private readonly string $basePath,
     ) {
     }
@@ -213,7 +214,7 @@ final class InstallController
         $upload = $r->files['logo'] ?? null;
         if ($errors === [] && is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             try {
-                $logo = Uploads::store($upload, $this->dataDir . '/uploads');
+                $logo = $this->uploads->store($upload);
             } catch (InvalidArgumentException $e) {
                 $errors['logo'] = $e->getMessage();
             }
@@ -432,9 +433,7 @@ final class InstallController
 
     private static function field(Request $r, string $key): string
     {
-        $v = $r->body[$key] ?? '';
-
-        return is_string($v) ? trim($v) : '';
+        return trim($r->string($key));
     }
 
     private static function notFound(): Response

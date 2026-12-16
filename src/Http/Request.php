@@ -26,6 +26,17 @@ final class Request
     ) {
     }
 
+    /**
+     * Campo di testo del corpo del form: '' se manca o se non è una stringa (es. name[]=x manomesso), così nessun
+     * form converte un array in "Array" con un avviso di PHP. Non toglie gli spazi (le password restano intatte).
+     */
+    public function string(string $key): string
+    {
+        $v = $this->body[$key] ?? '';
+
+        return is_string($v) ? $v : '';
+    }
+
     /** Prefisso della sottocartella di installazione: '' alla radice, '/sub' altrimenti, senza slash finale. */
     public static function basePath(string $scriptName): string
     {

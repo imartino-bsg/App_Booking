@@ -25,13 +25,13 @@ final class AdminSettingsTest extends WebTestCase
         parent::setUp();
         $this->ids = $this->seedSalon();
         $this->loginAdmin(Role::Owner);
-        Uploads::useMover(static fn (string $from, string $to): bool => rename($from, $to));
+        $this->useRenamingUploads();
     }
 
-    protected function tearDown(): void
+    /** I file di prova non sono "caricati" via HTTP: il passo di spostamento è sostituito. */
+    private function useRenamingUploads(): void
     {
-        Uploads::useMover(null);
-        parent::tearDown();
+        $this->app()->useUploads(new Uploads($this->dataDir() . '/uploads', static fn (string $from, string $to): bool => rename($from, $to)));
     }
 
     /** @param array<string,mixed> $data */
@@ -268,7 +268,11 @@ final class AdminSettingsTest extends WebTestCase
         $this->assertSaved($this->post('orari', ['weekday' => '1', 'ranges' => [['start' => '', 'end' => '']]]), 'orari');
         $this->assertCount(5, $this->rows('SELECT id FROM opening_hours'));
 
-        $this->assertSame(422, $this->post('orari', ['weekday' => '9', 'ranges' => []])->status);
+        // Giorno manomesso (il form ha un campo nascosto): richiesta non valida, non un errore da mostrare.
+        foreach (['9', '0', 'abc', ['2']] as $bad) {
+            $this->assertSame(400, $this->post('orari', ['weekday' => $bad, 'ranges' => []])->status, json_encode($bad));
+        }
+        $this->assertCount(5, $this->rows('SELECT id FROM opening_hours'));
         $this->assertSame(422, $this->post('orari', ['weekday' => '2', 'ranges' => [['start' => '9', 'end' => '12']]])->status);
     }
 
@@ -410,5 +414,87 @@ final class AdminSettingsTest extends WebTestCase
         $name = str_repeat('12', 16) . '.png';
         symlink($secret, $this->dataDir() . '/uploads/' . $name);
         $this->assertSame(404, $this->request('GET', '/media/' . $name)->status);
+    }
+
+    public function test_shift_across_contiguous_salon_ranges_is_accepted(): void
+    {
+        $this->assertSaved($this->post('orari', ['weekday' => '2', 'ranges' => [
+            ['start' => '09:00', 'end' => '13:00'], ['start' => '13:00', 'end' => '19:00'],
+        ]]), 'orari');
+        $data = $this->operatorData();
+        $data['shifts'][2] = [['start' => '10:00', 'end' => '15:00']];
+        $this->assertSaved($this->post('operatori', $data), 'operatori');
+
+        $data['name'] = 'Sara 2';
+        $this->post('orari', ['weekday' => '2', 'ranges' => [['start' => '09:00', 'end' => '12:00'], ['start' => '13:00', 'end' => '19:00']]]);
+        $this->assertRejected($this->post('operatori', $data), 'Il turno deve stare dentro gli orari del salone.');
+    }
+
+    public function test_array_values_in_text_fields_count_as_empty(): void
+    {
+        $this->assertRejected($this->post('servizi', $this->serviceData(['name' => ['Balayage']])), 'Inserisci il nome.');
+        $this->assertRejected($this->post('operatori', $this->operatorData(['name' => ['x']])), 'Inserisci il nome.');
+        $this->assertRejected($this->post('chiusure', ['action' => 'add', 'start' => ['x'], 'end' => '2026-12-20T10:00', 'operator_id' => '', 'reason' => '']), 'Indica data e ora di inizio e di fine.');
+        $this->assertRejected($this->post('regole', ['grid_minutes' => ['15'], 'min_notice_minutes' => '120', 'max_window_days' => '60', 'cancel_deadline_hours' => '24', 'reminder_hours' => '24']), 'La griglia deve essere 5, 10, 15, 20, 30 o 60 minuti.');
+        $this->assertSaved($this->post('vetrina', $this->showcaseData(['salon_address' => ['Via Roma']])), 'vetrina');
+        $this->assertSame('', $this->app()->settings()->get('salon_address'));
+        $this->assertSame(400, $this->post('servizi', $this->serviceData(['action' => ['save']]))->status);
+    }
+
+    public function test_replaced_and_removed_operator_photos_are_deleted_from_disk(): void
+    {
+        $this->post('operatori', $this->operatorData(), ['photo' => $this->uploadPng()]);
+        $op = $this->rows("SELECT id, photo FROM operators WHERE name = 'Sara'")[0];
+        $first = $this->dataDir() . '/uploads/' . $op['photo'];
+        $this->assertFileExists($first);
+
+        $this->assertSaved($this->post('operatori', $this->operatorData(['id' => (string) $op['id']]), ['photo' => $this->uploadPng()]), 'operatori');
+        $second = $this->rows('SELECT photo FROM operators WHERE id = ?', [$op['id']])[0]['photo'];
+        $this->assertNotSame($op['photo'], $second);
+        $this->assertFileDoesNotExist($first, 'la foto sostituita non resta sul disco');
+        $this->assertFileExists($this->dataDir() . '/uploads/' . $second);
+
+        $page = $this->request('GET', self::BASE . 'operatori')->body;
+        $this->assertStringContainsString('<input type="hidden" name="action" value="remove_photo">', $page);
+        $this->assertStringContainsString('Rimuovi foto</button>', $page);
+
+        $this->assertSaved($this->post('operatori', ['action' => 'remove_photo', 'id' => (string) $op['id']]), 'operatori');
+        $this->assertNull($this->rows('SELECT photo FROM operators WHERE id = ?', [$op['id']])[0]['photo']);
+        $this->assertFileDoesNotExist($this->dataDir() . '/uploads/' . $second);
+        $this->assertSame(400, $this->post('operatori', ['action' => 'remove_photo', 'id' => '999'])->status);
+    }
+
+    public function test_replaced_and_removed_hero_photo_is_deleted_from_disk(): void
+    {
+        $this->post('vetrina', $this->showcaseData(), ['hero_photo' => $this->uploadPng()]);
+        $first = $this->app()->settings()->fresh('hero_photo');
+        $this->assertFileExists($this->dataDir() . '/uploads/' . $first);
+
+        $this->assertSaved($this->post('vetrina', $this->showcaseData(), ['hero_photo' => $this->uploadPng()]), 'vetrina');
+        $second = $this->app()->settings()->fresh('hero_photo');
+        $this->assertFileDoesNotExist($this->dataDir() . '/uploads/' . $first);
+
+        $this->assertStringContainsString('Rimuovi foto</button>', $this->request('GET', self::BASE . 'vetrina')->body);
+        $this->assertSaved($this->post('vetrina', ['action' => 'remove_photo']), 'vetrina');
+        $this->assertSame('', $this->app()->settings()->fresh('hero_photo'));
+        $this->assertSame('Via Roma 1, Milano', $this->app()->settings()->fresh('salon_address'), 'i testi restano');
+        $this->assertFileDoesNotExist($this->dataDir() . '/uploads/' . $second);
+    }
+
+    public function test_settings_pages_and_redirects_use_a_non_empty_base_path(): void
+    {
+        $this->rebuildApp(['salon_name' => 'Salone Rosa'], [], '/sub/index.php');
+        $this->useRenamingUploads();
+        $this->loginAdmin(Role::Installer);
+        $page = $this->request('GET', self::BASE . 'servizi')->body;
+        $this->assertStringContainsString('action="/sub/admin/impostazioni/servizi"', $page);
+        $this->assertStringContainsString('href="/sub/admin/impostazioni/operatori"', $page);
+        $r = $this->post('servizi', $this->serviceData());
+        $this->assertSame(302, $r->status);
+        $this->assertSame('/sub/admin/impostazioni/servizi', $r->headers['Location']);
+
+        $this->post('operatori', $this->operatorData(), ['photo' => $this->uploadPng()]);
+        $photo = $this->rows("SELECT photo FROM operators WHERE name = 'Sara'")[0]['photo'];
+        $this->assertStringContainsString('src="/sub/media/' . $photo . '"', $this->request('GET', self::BASE . 'operatori')->body);
     }
 }

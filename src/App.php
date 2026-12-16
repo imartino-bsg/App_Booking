@@ -44,6 +44,7 @@ use App\Security\Role;
 use App\Security\Session;
 use App\Support\AfterResponse;
 use App\Support\Branding;
+use App\Support\Uploads;
 use App\Web\AccountController;
 use App\Web\AdminAgendaController;
 use App\Web\AdminAuthController;
@@ -229,6 +230,26 @@ final class App
     public function useNotifier(Notifier $n): void
     {
         $this->services['notificationService'] = $n;
+    }
+
+    /** Immagini caricate (data/uploads): logo, foto degli operatori e della vetrina. */
+    public function uploads(): Uploads
+    {
+        return $this->services['uploads'] ??= new Uploads($this->dataDir() . '/uploads');
+    }
+
+    /**
+     * Sostituisce le immagini caricate (test, con un passo di spostamento che accetta file non arrivati via HTTP).
+     * I controller già costruiti vengono ricostruiti alla prossima richiesta.
+     */
+    public function useUploads(Uploads $u): void
+    {
+        foreach (array_keys($this->services) as $name) {
+            if (str_ends_with($name, 'Controller')) {
+                unset($this->services[$name]);
+            }
+        }
+        $this->services['uploads'] = $u;
     }
 
     /** Coda del lavoro da fare dopo l'invio della risposta (email); la svuota index.php, o chi usa l'app da CLI. */
@@ -535,6 +556,7 @@ final class App
             $this->view,
             $this->root,
             $this->dataDir(),
+            $this->uploads(),
             $this->basePath,
         ));
         $this->router->add('GET', '/install', fn (Request $r) => $install()->page($r));
@@ -678,7 +700,7 @@ final class App
             $this->schedule(),
             $this->db(),
             $this->clock(),
-            $this->dataDir() . '/uploads',
+            $this->uploads(),
             (string) $this->config->get('app.timezone', 'Europe/Rome'),
             $this->basePath,
         ));
@@ -698,7 +720,7 @@ final class App
             $this->db(),
             $this->mailerFactory(),
             $this->configPath(),
-            $this->dataDir() . '/uploads',
+            $this->uploads(),
             $this->root,
             $this->basePath,
         ));

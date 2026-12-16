@@ -44,7 +44,7 @@ final class AdminAuthController
 
     public function login(Request $r): Response
     {
-        $email = (string) ($r->body['email'] ?? '');
+        $email = $r->string('email');
         $form = fn (?string $error, int $status = 200): Response => $this->page('admin/login', 'Accesso area riservata', [
             'error' => $error,
             'notice' => null,
@@ -55,7 +55,7 @@ final class AdminAuthController
             return $form('Sessione scaduta. Riprova.', 403);
         }
         try {
-            $user = $this->auth->attempt($email, (string) ($r->body['password'] ?? ''), $r->ip);
+            $user = $this->auth->attempt($email, $r->string('password'), $r->ip);
         } catch (TooManyAttempts) {
             return $form('Troppi tentativi. Riprova tra 15 minuti.', 429);
         }
@@ -93,7 +93,7 @@ final class AdminAuthController
         }
         // Ricerca dell'account, token ed email dopo l'invio della risposta: stessa pagina e stessi tempi per un
         // account esistente o no, e per un invio riuscito o fallito.
-        $email = is_string($r->body['email'] ?? null) ? $r->body['email'] : '';
+        $email = $r->string('email');
         $this->afterResponse->defer(function () use ($email): void {
             try {
                 $this->auth->startReset($email);
@@ -114,12 +114,12 @@ final class AdminAuthController
 
     public function resetSubmit(Request $r): Response
     {
-        $token = (string) ($r->body['token'] ?? '');
+        $token = $r->string('token');
         if (!$this->csrf->check($this->token($r))) {
             return $this->resetPage($token, true, 'Sessione scaduta. Riprova.', 403);
         }
-        $password = (string) ($r->body['password'] ?? '');
-        if ($password !== (string) ($r->body['password2'] ?? '')) {
+        $password = $r->string('password');
+        if ($password !== $r->string('password2')) {
             return $this->resetPage($token, true, 'Le due password non coincidono.', 422);
         }
         try {

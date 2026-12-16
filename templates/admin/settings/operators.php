@@ -52,6 +52,14 @@ $operatorForm = static function (string $key, ?object $op) use ($e, $csrf, $acti
 <section class="card setting-item<?= $op->active ? '' : ' inactive' ?>">
     <h2><?= $e($op->name) ?></h2>
     <?php $operatorForm((string) $op->id, $op); ?>
+<?php if (!empty($op->photo)): ?>
+    <form method="post" action="<?= $e($action) ?>" class="inline-form">
+        <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+        <input type="hidden" name="action" value="remove_photo">
+        <input type="hidden" name="id" value="<?= (int) $op->id ?>">
+        <button type="submit" class="secondary">Rimuovi foto</button>
+    </form>
+<?php endif; ?>
     <form method="post" action="<?= $e($action) ?>" class="inline-form">
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <input type="hidden" name="action" value="<?= $op->active ? 'deactivate' : 'activate' ?>">

@@ -60,7 +60,7 @@ final class AdminSettingsController
         private readonly ScheduleRepository $schedule,
         private readonly Database $db,
         private readonly Clock $clock,
-        private readonly string $uploadsDir,
+        private readonly Uploads $uploads,
         private readonly string $timezone,
         private readonly string $basePath,
     ) {
@@ -109,7 +109,7 @@ final class AdminSettingsController
     /** @return array{key:string, errors:array<string,string>, old:array<string,mixed>}|null */
     private function saveService(Request $r): ?array
     {
-        $action = (string) ($r->body['action'] ?? '');
+        $action = $r->string('action');
         $id = self::intId($r->body['id'] ?? null);
         if ($action === 'activate' || $action === 'deactivate') {
             if ($id === null || $this->services->findByIds([$id]) === []) {
@@ -131,10 +131,10 @@ final class AdminSettingsController
         }
 
         $old = [
-            'category' => trim((string) ($r->body['category'] ?? '')),
-            'name' => trim((string) ($r->body['name'] ?? '')),
-            'duration' => trim((string) ($r->body['duration'] ?? '')),
-            'price' => trim((string) ($r->body['price'] ?? '')),
+            'category' => trim($r->string('category')),
+            'name' => trim($r->string('name')),
+            'duration' => trim($r->string('duration')),
+            'price' => trim($r->string('price')),
         ];
         $errors = [];
         if ($old['name'] === '') {
@@ -180,13 +180,23 @@ final class AdminSettingsController
     /** @return array{key:string, errors:array<string,string>, old:array<string,mixed>}|null */
     private function saveOperator(Request $r): ?array
     {
-        $action = (string) ($r->body['action'] ?? '');
+        $action = $r->string('action');
         $id = self::intId($r->body['id'] ?? null);
         if ($action === 'activate' || $action === 'deactivate') {
             if ($id === null || $this->operators->findById($id) === null) {
                 return null;
             }
             $this->operators->setActive($id, $action === 'activate');
+
+            return self::ok();
+        }
+        if ($action === 'remove_photo') {
+            $current = $id === null ? null : $this->operators->findById($id);
+            if ($current === null) {
+                return null;
+            }
+            $this->db->exec('UPDATE operators SET photo = NULL WHERE id = ?', [$id]);
+            $this->uploads->delete($current->photo);
 
             return self::ok();
         }
@@ -207,7 +217,7 @@ final class AdminSettingsController
             array_map('intval', $postedServices),
             static fn (int $s): bool => in_array($s, $known, true)
         )));
-        $name = trim((string) ($r->body['name'] ?? ''));
+        $name = trim($r->string('name'));
         $postedShifts = is_array($r->body['shifts'] ?? null) ? $r->body['shifts'] : [];
         $old = ['name' => $name, 'services' => $serviceIds, 'shifts' => $postedShifts];
 
@@ -220,7 +230,7 @@ final class AdminSettingsController
         if ($serviceIds === []) {
             $errors['services'] = 'Scegli almeno un servizio.';
         }
-        $opening = self::byWeekday($this->schedule->openingHours());
+        $opening = self::byWeekday(self::merged($this->schedule->openingHours()));
         $shifts = [];
         foreach (array_keys(self::WEEKDAYS) as $wd) {
             [$ranges, $error] = $this->parseRanges($wd, $postedShifts[$wd] ?? []);
@@ -242,7 +252,7 @@ final class AdminSettingsController
         $upload = $r->files['photo'] ?? null;
         if ($errors === [] && self::hasUpload($upload)) {
             try {
-                $photo = Uploads::store($upload, $this->uploadsDir);
+                $photo = $this->uploads->store($upload);
             } catch (InvalidArgumentException $e) {
                 $errors['photo'] = $e->getMessage();
             }
@@ -264,6 +274,9 @@ final class AdminSettingsController
             ));
             $this->operators->saveShifts($saved, $shifts);
         });
+        if ($current?->photo !== null && $current->photo !== $photo) {
+            $this->uploads->delete($current->photo); // foto sostituita: dopo il commit
+        }
 
         return self::ok();
     }
@@ -275,7 +288,7 @@ final class AdminSettingsController
     {
         $wd = self::intId($r->body['weekday'] ?? null);
         if ($wd === null || !isset(self::WEEKDAYS[$wd])) {
-            return ['key' => '0', 'errors' => ['ranges' => 'Giorno non valido.'], 'old' => []];
+            return null; // campo nascosto manomesso
         }
         $posted = $r->body['ranges'] ?? [];
         [$ranges, $error] = $this->parseRanges($wd, $posted);
@@ -283,8 +296,13 @@ final class AdminSettingsController
             return ['key' => (string) $wd, 'errors' => ['ranges' => $error], 'old' => ['ranges' => $posted]];
         }
 
-        $others = array_values(array_filter($this->schedule->openingHours(), static fn (WeeklyRange $w): bool => $w->weekday !== $wd));
-        $this->db->transaction(fn () => $this->schedule->saveOpeningHours(array_merge($others, $ranges)));
+        $this->db->transaction(function () use ($wd, $ranges): void {
+            // Lettura e scrittura nella stessa transazione, con le righe bloccate: due salvataggi di giorni diversi
+            // fatti insieme non si cancellano a vicenda.
+            $this->db->all('SELECT id FROM opening_hours FOR UPDATE');
+            $others = array_values(array_filter($this->schedule->openingHours(), static fn (WeeklyRange $w): bool => $w->weekday !== $wd));
+            $this->schedule->saveOpeningHours(array_merge($others, $ranges));
+        });
 
         return self::ok();
     }
@@ -294,7 +312,7 @@ final class AdminSettingsController
     /** @return array{key:string, errors:array<string,string>, old:array<string,mixed>}|null */
     private function saveClosure(Request $r): ?array
     {
-        $action = (string) ($r->body['action'] ?? '');
+        $action = $r->string('action');
         if ($action === 'delete') {
             $id = self::intId($r->body['id'] ?? null);
             if ($id === null) {
@@ -309,10 +327,10 @@ final class AdminSettingsController
         }
 
         $old = [
-            'operator_id' => trim((string) ($r->body['operator_id'] ?? '')),
-            'start' => trim((string) ($r->body['start'] ?? '')),
-            'end' => trim((string) ($r->body['end'] ?? '')),
-            'reason' => trim((string) ($r->body['reason'] ?? '')),
+            'operator_id' => trim($r->string('operator_id')),
+            'start' => trim($r->string('start')),
+            'end' => trim($r->string('end')),
+            'reason' => trim($r->string('reason')),
         ];
         $errors = [];
         $tz = new DateTimeZone($this->timezone);
@@ -357,7 +375,7 @@ final class AdminSettingsController
         $old = [];
         $errors = [];
         foreach ($rules as $name => [$allowed, $message]) {
-            $raw = trim((string) ($r->body[$name] ?? ''));
+            $raw = trim($r->string($name));
             $old[$name] = $raw;
             $n = ctype_digit($raw) && strlen($raw) <= 6 ? (int) $raw : -1;
             $valid = $name === 'grid_minutes' ? in_array($n, $allowed, true) : ($n >= $allowed[0] && $n <= $allowed[1]);
@@ -382,10 +400,17 @@ final class AdminSettingsController
     /** @return array{key:string, errors:array<string,string>, old:array<string,mixed>}|null */
     private function saveShowcase(Request $r): ?array
     {
+        if ($r->string('action') === 'remove_photo') {
+            $old = (string) $this->settings->fresh('hero_photo');
+            $this->settings->set('hero_photo', '');
+            $this->uploads->delete($old);
+
+            return self::ok();
+        }
         $fields = array_merge(['salon_description', 'salon_email', 'instagram_url'], self::SHOWCASE_LINE_FIELDS);
         $old = [];
         foreach ($fields as $f) {
-            $old[$f] = trim((string) ($r->body[$f] ?? ''));
+            $old[$f] = trim($r->string($f));
         }
         $errors = [];
         if (mb_strlen($old['salon_description']) > 1000) {
@@ -406,7 +431,7 @@ final class AdminSettingsController
         $upload = $r->files['hero_photo'] ?? null;
         if ($errors === [] && self::hasUpload($upload)) {
             try {
-                $photo = Uploads::store($upload, $this->uploadsDir);
+                $photo = $this->uploads->store($upload);
             } catch (InvalidArgumentException $e) {
                 $errors['hero_photo'] = $e->getMessage();
             }
@@ -415,6 +440,7 @@ final class AdminSettingsController
             return ['key' => 'showcase', 'errors' => $errors, 'old' => $old];
         }
 
+        $previous = $photo === null ? '' : (string) $this->settings->fresh('hero_photo');
         $this->db->transaction(function () use ($old, $photo): void {
             foreach ($old as $name => $value) {
                 $this->settings->set($name, $value);
@@ -423,6 +449,9 @@ final class AdminSettingsController
                 $this->settings->set('hero_photo', $photo);
             }
         });
+        if ($previous !== '' && $previous !== $photo) {
+            $this->uploads->delete($previous); // foto sostituita: dopo il commit
+        }
 
         return self::ok();
     }
@@ -556,6 +585,28 @@ final class AdminSettingsController
         return $out;
     }
 
+    /**
+     * Fasce del salone dello stesso giorno che si toccano (09–13 e 13–19) unite in una (09–19): un turno può
+     * attraversare il punto di contatto.
+     * @param array<WeeklyRange> $ranges
+     * @return list<WeeklyRange>
+     */
+    private static function merged(array $ranges): array
+    {
+        usort($ranges, static fn (WeeklyRange $a, WeeklyRange $b): int => [$a->weekday, $a->start] <=> [$b->weekday, $b->start]);
+        $out = [];
+        foreach ($ranges as $r) {
+            $last = $out === [] ? null : $out[count($out) - 1];
+            if ($last !== null && $last->weekday === $r->weekday && $r->start <= $last->end) {
+                $out[count($out) - 1] = new WeeklyRange($r->weekday, $last->start, max($last->end, $r->end));
+                continue;
+            }
+            $out[] = $r;
+        }
+
+        return $out;
+    }
+
     /** @param list<WeeklyRange> $container */
     private static function fitsIn(WeeklyRange $range, array $container): bool
     {
@@ -577,8 +628,8 @@ final class AdminSettingsController
         $ranges = [];
         $rows = is_array($input) ? array_values($input) : [];
         foreach ($rows as $row) {
-            $start = is_array($row) ? trim((string) ($row['start'] ?? '')) : '';
-            $end = is_array($row) ? trim((string) ($row['end'] ?? '')) : '';
+            $start = is_array($row) && is_string($row['start'] ?? null) ? trim($row['start']) : '';
+            $end = is_array($row) && is_string($row['end'] ?? null) ? trim($row['end']) : '';
             if ($start === '' && $end === '') {
                 continue;
             }

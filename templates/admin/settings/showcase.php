@@ -30,4 +30,11 @@ $lines = [
         </label>
         <button type="submit" class="primary">Salva</button>
     </form>
+<?php if ($values['hero_photo'] !== ''): ?>
+    <form method="post" action="<?= $e(($basePath ?? '') . '/admin/impostazioni/vetrina') ?>" class="inline-form">
+        <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+        <input type="hidden" name="action" value="remove_photo">
+        <button type="submit" class="secondary">Rimuovi foto</button>
+    </form>
+<?php endif; ?>
 </section>
