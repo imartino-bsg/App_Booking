@@ -596,9 +596,7 @@ final class AdminAuthTest extends DbTestCase
 
     public function test_login_lock_wait_is_short(): void
     {
-        $param = (new \ReflectionMethod(AdminAuth::class, '__construct'))->getParameters()[6];
-        $this->assertSame('lockSeconds', $param->getName());
-        $wait = $param->getDefaultValue();
+        $wait = AdminAuth::LOCK_WAIT_SECONDS; // predefinito del costruttore
         $this->assertGreaterThanOrEqual(1, $wait);
         $this->assertLessThanOrEqual(2, $wait, 'su un hosting condiviso un processo PHP non resta fermo 5 secondi');
     }

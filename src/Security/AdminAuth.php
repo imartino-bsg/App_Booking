@@ -29,6 +29,12 @@ final class AdminAuth
     /** Hash fittizio verificato quando l'utenza non esiste, per non rivelare con i tempi quali email esistono. */
     private const DUMMY_HASH = '$2y$10$8vqihNq//ha5to.9V7xeh.kxbtuqpHQExSVGmCvo0cgV6U6ywK3oy';
 
+    /**
+     * Attesa massima predefinita del lock per email (GET_LOCK): chi non lo ottiene in tempo è trattato come bloccato.
+     * Breve, perché sugli hosting condivisi i processi PHP sono pochi e uno fermo ad aspettare ne toglie uno al sito.
+     */
+    public const LOCK_WAIT_SECONDS = 2;
+
     public function __construct(
         private readonly Database $db,
         private readonly Session $session,
@@ -36,11 +42,8 @@ final class AdminAuth
         private readonly View $view,
         private readonly InstallConfig $config,
         private readonly Clock $clock,
-        /**
-         * Attesa massima del lock per email (GET_LOCK): chi non lo ottiene in tempo è trattato come bloccato. Breve,
-         * perché sugli hosting condivisi i processi PHP sono pochi e uno fermo ad aspettare ne toglie uno al sito.
-         */
-        private readonly int $lockSeconds = 2,
+        /** Attesa massima del lock per email (test: 0); vedi LOCK_WAIT_SECONDS. */
+        private readonly int $lockSeconds = self::LOCK_WAIT_SECONDS,
     ) {
     }
 
