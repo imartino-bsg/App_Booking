@@ -6,6 +6,7 @@ namespace App\Web;
 
 use App\Config\InstallConfig;
 use App\Db\Database;
+use App\Db\Migrator;
 use App\Http\Request;
 use App\Http\Response;
 use App\Install\ConfigForm;
@@ -22,12 +23,13 @@ use Throwable;
 
 /**
  * Sezione tecnica, solo per l'installatore: gli stessi campi dei passi 4–6 della procedura guidata, l'email di
- * prova e le versioni installate. Il salvataggio riscrive data/config.php partendo dalla config caricata,
+ * prova, le versioni installate e l'aggiornamento del database. Il salvataggio riscrive data/config.php partendo dalla config caricata,
  * così le chiavi non mostrate (database, segreto dell'app, ambiente) restano come sono.
  */
 final class AdminTechController
 {
     private const FLASH = 'tech';
+    private const FLASH_ERROR = 'tech_error';
     private const TEST_SUBJECT = 'Email di prova';
 
     /**
@@ -57,7 +59,49 @@ final class AdminTechController
             return $denied;
         }
 
-        return $this->render(['flash' => $this->session->flash(self::FLASH)]);
+        return $this->render(['flash' => $this->session->flash(self::FLASH), 'flashError' => $this->session->flash(self::FLASH_ERROR)]);
+    }
+
+    /**
+     * "Aggiorna database" (U4): applica le migrazioni caricate con l'aggiornamento. Un lock MySQL legato al
+     * database impedisce due esecuzioni insieme (doppio clic); le migrazioni sono rieseguibili, quindi dopo un
+     * errore o un timeout si può premere di nuovo.
+     */
+    public function migrate(Request $r): Response
+    {
+        if ($denied = ($this->guard)($r)) {
+            return $denied;
+        }
+        if (!$this->csrf->check(is_string($r->body['_csrf'] ?? null) ? $r->body['_csrf'] : null)) {
+            return Response::html('Sessione scaduta. Riprova.', 403);
+        }
+        $lock = 'migrate:' . (string) $this->db->value('SELECT DATABASE()');
+        if ((int) $this->db->value('SELECT GET_LOCK(?, 0)', [$lock]) !== 1) {
+            $this->session->flash(self::FLASH_ERROR, 'Aggiornamento già in corso: attendi qualche minuto e ricarica la pagina.');
+
+            return Response::redirect($this->basePath . '/admin/tecnico');
+        }
+        try {
+            if (function_exists('set_time_limit')) {
+                @set_time_limit(300);
+            }
+            $applied = (new Migrator($this->db, $this->root . '/migrations'))->migrate();
+            $this->session->flash(self::FLASH, $applied === []
+                ? 'Il database era già aggiornato.'
+                : 'Database aggiornato: ' . implode(', ', $applied) . '.');
+        } catch (Throwable $e) {
+            error_log('Aggiorna database: ' . $e->getMessage());
+            $this->session->flash(self::FLASH_ERROR, 'Aggiornamento non riuscito: i dettagli sono nel registro degli errori di PHP. '
+                . 'Le migrazioni rimaste in sospeso sono elencate qui sotto; puoi riprovare.');
+        } finally {
+            try {
+                $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+            } catch (Throwable $e) {
+                error_log('Aggiorna database: rilascio del lock non riuscito: ' . $e->getMessage());
+            }
+        }
+
+        return Response::redirect($this->basePath . '/admin/tecnico');
     }
 
     public function save(Request $r): Response
@@ -146,6 +190,8 @@ final class AdminTechController
         $content = $this->view->render('admin/tech', [
             'csrf' => $csrf,
             'flash' => $extra['flash'] ?? null,
+            'flashError' => $extra['flashError'] ?? null,
+            'pending' => (new Migrator($this->db, $this->root . '/migrations'))->pending(),
             'errors' => $extra['errors'] ?? [],
             'values' => $values,
             'logo' => (string) $this->config->get('branding.logo', ''),

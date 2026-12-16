@@ -22,3 +22,4 @@ button.primary {
 button.link { background: none; border: 0; color: #1d4ed8; text-decoration: underline; padding: 0; }
 .error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; padding: .6rem .8rem; border-radius: 6px; }
 .notice { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; padding: .6rem .8rem; border-radius: 6px; }
+.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; padding: .6rem .8rem; border-radius: 6px; }

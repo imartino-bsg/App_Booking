@@ -19,6 +19,7 @@ use App\Customers\CustomerRepository;
 use App\Config\InstallConfig;
 use App\Config\Settings;
 use App\Db\Database;
+use App\Db\Migrator;
 use App\Http\ErrorPage;
 use App\Http\Request;
 use App\Http\Response;
@@ -68,6 +69,8 @@ final class App
     /** @var array<string,object> servizi costruiti alla prima richiesta */
     private array $services = [];
     private readonly string $basePath;
+    /** @var list<string>|null migrazioni in sospeso, calcolate al massimo una volta per richiesta */
+    private ?array $pendingMigrations = null;
 
     public function __construct(
         private readonly InstallConfig $config,
@@ -75,7 +78,11 @@ final class App
     ) {
         date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Rome'));
         $this->basePath = Request::basePath((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
-        $this->view = new View($this->root . '/templates', ['basePath' => $this->basePath]);
+        $this->view = new View($this->root . '/templates', [
+            'basePath' => $this->basePath,
+            // letto da layout/admin per l'avviso "aggiornamento del database in sospeso"
+            'pendingMigrations' => fn (): array => $this->pendingMigrations(),
+        ]);
         $this->router = new Router(
             fn (Request $r): Response => $this->errors()->notFound(ErrorPage::isApi($r->path)),
             fn (Request $r): Response => $this->errors()->methodNotAllowed(ErrorPage::isApi($r->path)),
@@ -460,7 +467,34 @@ final class App
 
     public function handle(Request $r): Response
     {
+        $this->pendingMigrations = null;
+
         return $this->route($r)->withSecurityHeaders();
+    }
+
+    /**
+     * File di migrations/ non ancora applicati (aggiornamento caricato via FTP senza "Aggiorna database"). Calcolato
+     * al primo uso nella richiesta; se ce ne sono, una riga nel registro degli errori. Un errore nel controllo non
+     * deve bloccare l'area riservata: viene registrato e l'avviso non compare.
+     * @return list<string>
+     */
+    public function pendingMigrations(): array
+    {
+        if ($this->pendingMigrations !== null) {
+            return $this->pendingMigrations;
+        }
+        try {
+            $this->pendingMigrations = (new Migrator($this->db(), $this->root . '/migrations'))->pending();
+        } catch (\Throwable $e) {
+            error_log('Controllo delle migrazioni non riuscito: ' . $e->getMessage());
+            $this->pendingMigrations = [];
+        }
+        if ($this->pendingMigrations !== []) {
+            error_log('Migrazioni del database in sospeso: ' . implode(', ', $this->pendingMigrations)
+                . ' (sezione Tecnico, pulsante Aggiorna database)');
+        }
+
+        return $this->pendingMigrations;
     }
 
     private function route(Request $r): Response
@@ -670,6 +704,7 @@ final class App
         ));
         $this->router->add('GET', '/admin/tecnico', fn (Request $r) => $tech()->show($r));
         $this->router->add('POST', '/admin/tecnico', fn (Request $r) => $tech()->save($r));
+        $this->router->add('POST', '/admin/tecnico/aggiorna-database', fn (Request $r) => $tech()->migrate($r));
 
         $media = fn (): MediaController => $this->service('mediaController', fn () => new MediaController($this->dataDir() . '/uploads'));
         $this->router->add('GET', '/media/{name}', fn (Request $r) => $media()->serve($r));

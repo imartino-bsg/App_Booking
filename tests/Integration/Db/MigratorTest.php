@@ -58,6 +58,22 @@ final class MigratorTest extends TestCase
         $this->assertSame(0, (int) $this->db->value('SELECT COUNT(*) FROM appointments'));
     }
 
+    public function test_pending_lists_files_not_yet_applied_without_changing_anything(): void
+    {
+        $dir = $this->migrations([
+            '001_a.sql' => 'CREATE TABLE a (id INT) ENGINE=InnoDB;',
+            '002_b.sql' => 'CREATE TABLE b (id INT) ENGINE=InnoDB;',
+        ]);
+        $migrator = new Migrator($this->db, $dir);
+        $this->assertSame(['001_a.sql', '002_b.sql'], $migrator->pending(), 'database vuoto, nemmeno schema_migrations');
+        $this->assertSame(0, (int) $this->db->value("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"));
+
+        $migrator->migrate();
+        $this->assertSame([], $migrator->pending());
+        file_put_contents($dir . '/003_c.sql', 'CREATE TABLE c (id INT) ENGINE=InnoDB;');
+        $this->assertSame(['003_c.sql'], $migrator->pending());
+    }
+
     public function test_second_run_applies_nothing(): void
     {
         $migrator = new Migrator($this->db, __DIR__ . '/../../../migrations');

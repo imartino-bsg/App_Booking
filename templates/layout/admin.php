@@ -34,6 +34,9 @@ foreach ($items as $key => [$path, $label]): ?>
 </header>
 <?php endif; ?>
 <main class="admin-main">
+<?php if (!empty($adminUser) && isset($pendingMigrations) && $pendingMigrations instanceof Closure && $pendingMigrations() !== []): ?>
+    <p class="warning" role="alert">Aggiornamento del database in sospeso: <?= $adminUser->role->value === 'installer' ? 'apri Tecnico › Aggiorna database.' : 'contatta il tecnico.' ?></p>
+<?php endif; ?>
 <?= $content ?? '' ?>
 </main>
 </body>

@@ -21,21 +21,30 @@ final class Migrator
                 applied_at DATETIME NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
         );
-        $done = array_column($this->db->all('SELECT version FROM schema_migrations'), 'version');
-
-        $files = glob(rtrim($this->dir, '/') . '/*.sql') ?: [];
-        sort($files, SORT_STRING);
-
         $applied = [];
-        foreach ($files as $file) {
-            $name = basename($file);
-            if (in_array($name, $done, true)) {
-                continue;
-            }
-            $this->apply($file, $name);
+        foreach ($this->pending() as $name) {
+            $this->apply(rtrim($this->dir, '/') . '/' . $name, $name);
             $applied[] = $name;
         }
         return $applied;
+    }
+
+    /**
+     * File di migrations/ non ancora registrati in schema_migrations, in ordine (tutti se la tabella non c'è).
+     * Solo lettura: serve all'avviso "aggiornamento del database in sospeso" e alla sezione tecnica.
+     * @return list<string>
+     */
+    public function pending(): array
+    {
+        $hasTable = (int) $this->db->value(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations'"
+        ) > 0;
+        $done = $hasTable ? array_column($this->db->all('SELECT version FROM schema_migrations'), 'version') : [];
+
+        $names = array_map('basename', glob(rtrim($this->dir, '/') . '/*.sql') ?: []);
+        sort($names, SORT_STRING);
+
+        return array_values(array_diff($names, $done));
     }
 
     private function apply(string $file, string $name): void

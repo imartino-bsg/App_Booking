@@ -172,4 +172,134 @@ final class AdminTechTest extends WebTestCase
         $this->assertStringContainsString('Invio non riuscito', $r->body);
         $this->assertStringNotContainsString('Could not authenticate', $r->body);
     }
+
+    private const PENDING_BANNER = 'Aggiornamento del database in sospeso';
+
+    /** Simula un aggiornamento caricato via FTP: l'ultima migrazione non risulta applicata. */
+    private function forgetLastMigration(): string
+    {
+        $last = (string) self::$db->value('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1');
+        self::$db->exec('DELETE FROM schema_migrations WHERE version = ?', [$last]);
+
+        return $last;
+    }
+
+    private function restoreMigrations(): void
+    {
+        (new \App\Db\Migrator(self::$db, __DIR__ . '/../../../migrations'))->migrate();
+    }
+
+    public function test_no_banner_and_no_button_when_the_database_is_up_to_date(): void
+    {
+        $this->loginAdmin(Role::Installer);
+        $body = $this->request('GET', '/admin/tecnico')->body;
+        $this->assertStringNotContainsString(self::PENDING_BANNER, $body);
+        $this->assertStringNotContainsString('Aggiorna database</button>', $body);
+        $this->assertStringContainsString('Il database è aggiornato.', $body);
+    }
+
+    public function test_pending_migrations_show_a_banner_on_every_admin_page_and_log_once_per_request(): void
+    {
+        $last = $this->forgetLastMigration();
+        $log = tempnam(sys_get_temp_dir(), 'log');
+        $old = ini_set('error_log', $log);
+        try {
+            $this->loginAdmin(Role::Installer);
+            foreach (['/admin', '/admin/impostazioni/servizi', '/admin/tecnico'] as $page) {
+                $r = $this->request('GET', $page);
+                $this->assertSame(200, $r->status, $page);
+                $this->assertStringContainsString('Aggiornamento del database in sospeso: apri Tecnico › Aggiorna database.', $r->body, $page);
+            }
+            $lines = array_values(array_filter(explode("\n", (string) file_get_contents($log)), static fn ($l) => str_contains($l, $last)));
+            $this->assertCount(3, $lines, 'una riga per richiesta');
+            $this->assertStringContainsString('Migrazioni del database in sospeso', $lines[0]);
+
+            $this->assertStringNotContainsString(self::PENDING_BANNER, $this->request('GET', '/admin/api/day', ['date' => '2026-12-15'])->body, 'le API restano JSON');
+        } finally {
+            ini_set('error_log', (string) $old);
+            unlink($log);
+            $this->restoreMigrations();
+        }
+    }
+
+    public function test_owner_sees_the_banner_with_contact_the_technician(): void
+    {
+        $this->forgetLastMigration();
+        try {
+            $this->loginAdmin(Role::Owner);
+            $body = $this->request('GET', '/admin')->body;
+            $this->assertStringContainsString('Aggiornamento del database in sospeso: contatta il tecnico.', $body);
+            $this->assertStringNotContainsString('apri Tecnico', $body);
+        } finally {
+            $this->restoreMigrations();
+        }
+    }
+
+    public function test_login_page_has_no_banner(): void
+    {
+        $this->forgetLastMigration();
+        try {
+            $this->assertStringNotContainsString(self::PENDING_BANNER, $this->request('GET', '/admin/login')->body);
+        } finally {
+            $this->restoreMigrations();
+        }
+    }
+
+    public function test_update_database_button_runs_the_pending_migrations(): void
+    {
+        $last = $this->forgetLastMigration();
+        try {
+            $this->loginAdmin(Role::Installer);
+            $page = $this->request('GET', '/admin/tecnico')->body;
+            $this->assertStringContainsString('Aggiornamento del database disponibile', $page);
+            $this->assertStringContainsString($last, $page);
+            $this->assertStringContainsString('action="/admin/tecnico/aggiorna-database"', $page);
+            $this->assertStringContainsString('Aggiorna database</button>', $page);
+
+            $r = $this->request('POST', '/admin/tecnico/aggiorna-database', ['_csrf' => $this->csrf()]);
+            $this->assertSame(302, $r->status);
+            $this->assertSame('/admin/tecnico', $r->headers['Location']);
+            $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [$last]));
+
+            $after = $this->request('GET', '/admin/tecnico')->body;
+            $this->assertStringContainsString('Database aggiornato: ' . $last . '.', $after);
+            $this->assertStringNotContainsString(self::PENDING_BANNER, $after);
+            $this->assertStringNotContainsString('Aggiornamento del database disponibile', $after);
+        } finally {
+            $this->restoreMigrations();
+        }
+    }
+
+    public function test_update_database_needs_installer_and_csrf(): void
+    {
+        $last = $this->forgetLastMigration();
+        try {
+            $this->loginAdmin(Role::Owner);
+            $this->assertSame(403, $this->request('POST', '/admin/tecnico/aggiorna-database', ['_csrf' => $this->csrf()])->status);
+            $this->request('POST', '/admin/logout', ['_csrf' => $this->csrf()]);
+            $this->loginAdmin(Role::Installer);
+            $this->assertSame(403, $this->request('POST', '/admin/tecnico/aggiorna-database', ['_csrf' => 'sbagliato'])->status);
+            $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [$last]));
+        } finally {
+            $this->restoreMigrations();
+        }
+    }
+
+    public function test_failed_update_reports_the_error_and_keeps_the_migration_pending(): void
+    {
+        // 001 rieseguita su un database esistente fallisce (tabelle già presenti).
+        self::$db->exec("DELETE FROM schema_migrations WHERE version = '001_schema.sql'");
+        try {
+            $this->loginAdmin(Role::Installer);
+            $r = $this->request('POST', '/admin/tecnico/aggiorna-database', ['_csrf' => $this->csrf()]);
+            $this->assertSame(302, $r->status);
+            $page = $this->request('GET', '/admin/tecnico')->body;
+            $this->assertStringContainsString('Aggiornamento non riuscito', $page);
+            $this->assertStringNotContainsString('SQLSTATE', $page);
+            $this->assertStringContainsString('Aggiornamento del database disponibile', $page);
+            $this->assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM schema_migrations WHERE version = '001_schema.sql'"));
+        } finally {
+            self::$db->insert('schema_migrations', ['version' => '001_schema.sql', 'applied_at' => '2026-12-01 00:00:00']);
+        }
+    }
 }
