@@ -18,13 +18,15 @@ final class PseudoCronTest extends DbTestCase
     private Settings $settings;
     private PseudoCron $cron;
     private string $lock;
+    private SpyNotifier $spy;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->settings = new Settings(self::$db);
         $this->lock = sys_get_temp_dir() . '/cron_' . bin2hex(random_bytes(5)) . '.lock';
-        $scheduler = new ReminderScheduler(new AppointmentRepository(self::$db), new SpyNotifier(), $this->settings);
+        $this->spy = new SpyNotifier();
+        $scheduler = new ReminderScheduler(new AppointmentRepository(self::$db), $this->spy, $this->settings);
         $this->cron = new PseudoCron($scheduler, $this->settings, $this->lock);
     }
 
@@ -88,5 +90,42 @@ final class PseudoCronTest extends DbTestCase
         $this->assertSame(0, $this->cron->runNow($this->now()));
         $this->assertSame((string) $this->now()->getTimestamp(), $this->settings->get('cron_last_run'));
         $this->assertFalse($this->cron->maybeRun($this->now()->modify('+60 seconds')));
+    }
+
+    /** Appuntamento con promemoria dovuto alle 10:00 del 16/12 (inizia il 17 alle 09:00, preso il 10/12). */
+    private function dueAppointment(): int
+    {
+        $operator = self::$db->insert('operators', ['name' => 'Giulia']);
+
+        return (new AppointmentRepository(self::$db))->insert([
+            'operator_id' => $operator, 'customer_name' => 'Anna', 'customer_email' => 'anna@example.com',
+            'start_at' => '2026-12-17 09:00:00', 'end_at' => '2026-12-17 09:45:00', 'source' => 'web',
+            'status' => 'confirmed', 'send_emails' => 1, 'created_at' => '2026-12-10 09:00:00',
+        ], []);
+    }
+
+    public function test_maybe_run_when_due_really_runs_the_scheduler(): void
+    {
+        $id = $this->dueAppointment();
+        $this->settings->set('cron_last_run', (string) ($this->now()->getTimestamp() - 301));
+
+        $this->assertTrue($this->cron->maybeRun($this->now()));
+        $this->assertSame([\App\Notify\Kind::Reminder], $this->spy->kinds());
+        $this->assertSame($id, $this->spy->calls[0][1]->id);
+    }
+
+    public function test_maybe_run_does_not_run_the_scheduler_when_not_due_or_already_done_by_another_request(): void
+    {
+        $this->dueAppointment();
+        $this->settings->set('cron_last_run', (string) ($this->now()->getTimestamp() - 60));
+        $this->assertFalse($this->cron->maybeRun($this->now()));
+
+        // Fuori dal lock sembra dovuto (valore in cache), dentro il lock il valore riletto dice di no.
+        $cron = new PseudoCron(new ReminderScheduler(new AppointmentRepository(self::$db), $this->spy, $settings = new Settings(self::$db)), $settings, $this->lock);
+        $settings->get('cron_last_run');
+        self::$db->exec("UPDATE settings SET value = ? WHERE name = 'cron_last_run'", [(string) ($this->now()->getTimestamp() + 400)]);
+        $this->assertFalse($cron->maybeRun($this->now()->modify('+400 seconds')));
+
+        $this->assertSame([], $this->spy->calls);
     }
 }

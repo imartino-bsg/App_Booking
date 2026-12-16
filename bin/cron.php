@@ -12,6 +12,7 @@ require $root . '/vendor/autoload.php';
 
 // Percorso alternativo di config (sviluppo/test): primo argomento o variabile BOOKING_CONFIG.
 $configPath = $argv[1] ?? getenv('BOOKING_CONFIG') ?: $root . '/data/config.php';
+$sent = 0; // definito su ogni percorso, anche se il try cambia
 try {
     $app = new App\App(App\Config\InstallConfig::load($configPath), $root);
     if (!$app->config()->isInstalled()) {
