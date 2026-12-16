@@ -125,7 +125,11 @@ final class AdminAgendaController
 
         return Response::json([
             'date' => $date->format('Y-m-d'),
-            'operators' => array_map(static fn (Operator $o): array => ['id' => $o->id, 'name' => $o->name], $operators),
+            'operators' => array_map(static fn (Operator $o): array => [
+                'id' => $o->id,
+                'name' => $o->name,
+                'breaks' => self::breaks($shifts[$o->id] ?? []),
+            ], $operators),
             'range' => $this->range($context, $appointments),
             'appointments' => array_map(fn (Appointment $a): array => $this->appointmentJson($a, $shifts), $appointments),
             'blocks' => array_map(
@@ -385,6 +389,21 @@ final class AdminAgendaController
         return $out;
     }
 
+    /**
+     * Pause tra due fasce di lavoro dello stesso giorno (es. pranzo), che agenda.js ombreggia.
+     * @param list<TimeRange> $shifts già ordinate e unite (RangeMath::normalize)
+     * @return list<array{start: string, end: string}>
+     */
+    private static function breaks(array $shifts): array
+    {
+        $out = [];
+        for ($i = 1, $n = count($shifts); $i < $n; $i++) {
+            $out[] = ['start' => $shifts[$i - 1]->end->format('H:i'), 'end' => $shifts[$i]->start->format('H:i')];
+        }
+
+        return $out;
+    }
+
     private static function hhmm(int $minutes): string
     {
         return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
@@ -405,7 +424,8 @@ final class AdminAgendaController
 
     /**
      * 409 con gli appuntamenti sovrapposti e i blocchi/chiusure toccati. Le ore di un blocco sono ritagliate sui
-     * giorni dell'appuntamento ("24:00" se continua oltre); from/to danno le date complete, come in /admin/api/day.
+     * giorni dell'appuntamento ("24:00" se continua oltre); from/to danno le date complete, come in /admin/api/day,
+     * sia per i blocchi sia per gli appuntamenti.
      */
     private static function conflict(OverlapConflict $e, DateTimeImmutable $start): Response
     {
@@ -419,6 +439,8 @@ final class AdminAgendaController
                 'customerName' => $a->customerName,
                 'start' => $a->start->format('H:i'),
                 'end' => $a->end->format('H:i'),
+                'from' => $a->start->format('Y-m-d H:i'),
+                'to' => $a->end->format('Y-m-d H:i'),
             ], $e->conflicts),
             'blocks' => array_map(static fn (Block $b): array => [
                 'id' => $b->id,

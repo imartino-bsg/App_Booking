@@ -116,8 +116,16 @@ final class AdminAgendaTest extends WebTestCase
     {
         $this->json($this->request('GET', '/admin/api/day?date=' . self::DAY), 401);
         $this->assertSame(401, $this->api('POST', '/admin/api/appointments', $this->manualBody())->status);
+        $id = $this->insertAppointment(self::DAY . ' 10:00', source: 'manual');
+        $this->assertSame(401, $this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody(['time' => '15:00']))->status);
+        $this->assertSame('2026-12-16 10:00:00', self::$db->value('SELECT start_at FROM appointments WHERE id = ?', [$id]));
         $this->assertSame(401, $this->api('DELETE', '/admin/api/appointments/1')->status);
         $this->assertSame(401, $this->api('POST', '/admin/api/blocks', [])->status);
+        $block = $this->app()->schedule()->addClosure(new \App\Schedule\Closure(
+            null, null, new \DateTimeImmutable(self::DAY . ' 12:00'), new \DateTimeImmutable(self::DAY . ' 13:00'), null
+        ));
+        $this->assertSame(401, $this->api('DELETE', '/admin/api/blocks/' . $block)->status);
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM closures'));
         $this->assertSame(401, $this->request('GET', '/admin/api/customers?q=an')->status);
 
         $page = $this->request('GET', '/admin');
@@ -159,8 +167,8 @@ final class AdminAgendaTest extends WebTestCase
 
         $this->assertSame(self::DAY, $day['date']);
         $this->assertSame([
-            ['id' => $this->ids['giulia'], 'name' => 'Giulia'],
-            ['id' => $this->ids['marco'], 'name' => 'Marco'],
+            ['id' => $this->ids['giulia'], 'name' => 'Giulia', 'breaks' => []],
+            ['id' => $this->ids['marco'], 'name' => 'Marco', 'breaks' => []],
         ], $day['operators']);
         $this->assertSame(['start' => '09:00', 'end' => '19:00'], $day['range']);
         $this->assertSame([$web, $manual], array_column($day['appointments'], 'id'), 'esclude cancellati e altri giorni');
@@ -225,7 +233,10 @@ final class AdminAgendaTest extends WebTestCase
         $existing = $this->insertAppointment(self::DAY . ' 10:00', name: 'Anna Rossi');
 
         $conflict = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30'])), 409);
-        $this->assertSame([['id' => $existing, 'customerName' => 'Anna Rossi', 'start' => '10:00', 'end' => '10:45']], $conflict['conflicts']);
+        $this->assertSame([[
+            'id' => $existing, 'customerName' => 'Anna Rossi', 'start' => '10:00', 'end' => '10:45',
+            'from' => '2026-12-16 10:00', 'to' => '2026-12-16 10:45',
+        ]], $conflict['conflicts']);
         $this->assertSame([], $conflict['blocks']);
         $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
 
@@ -571,5 +582,68 @@ final class AdminAgendaTest extends WebTestCase
 
         $this->assertSame(204, $this->api('DELETE', '/admin/api/blocks/' . $fullDay)->status);
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM closures WHERE id = ?', [$fullDay]));
+    }
+
+    public function test_lunch_break_between_two_shifts_is_returned_for_shading(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $hours = [];
+        foreach ([2, 4, 5, 6] as $d) {
+            $hours[] = new WeeklyRange($d, '09:00', '19:00');
+        }
+        $hours[] = new WeeklyRange(3, '09:00', '13:00');
+        $hours[] = new WeeklyRange(3, '14:30', '19:00');
+        (new OperatorRepository(self::$db))->saveShifts($this->ids['giulia'], $hours);
+
+        $ops = $this->day()['operators'];
+        $this->assertSame([['start' => '13:00', 'end' => '14:30']], $ops[0]['breaks']);
+        $this->assertSame([], $ops[1]['breaks'], 'Marco lavora senza pausa');
+    }
+
+    public function test_block_of_one_operator_hides_only_their_slots(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $slots = fn (string $op): array => array_column(
+            $this->json($this->request('GET', '/api/slots?services=' . $this->ids['taglio'] . '&operator=' . $op . '&date=' . self::DAY))['slots'],
+            'start'
+        );
+        $this->json($this->api('POST', '/admin/api/blocks', [
+            'operatorId' => $this->ids['giulia'], 'date' => self::DAY, 'start' => '10:00', 'end' => '11:00', 'reason' => 'Corso',
+        ]), 201);
+
+        $this->assertNotContains('10:00', $slots((string) $this->ids['giulia']));
+        $this->assertContains('11:00', $slots((string) $this->ids['giulia']));
+        $this->assertContains('10:00', $slots((string) $this->ids['marco']), 'Marco resta prenotabile');
+        $this->assertContains('10:00', $slots('any'));
+    }
+
+    public function test_range_widens_around_an_appointment_outside_opening_hours(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $this->insertAppointment(self::DAY . ' 07:40', 30, 'manual');
+        $this->insertAppointment(self::DAY . ' 19:10', 50, 'manual', operatorId: $this->ids['marco']);
+
+        $this->assertSame(['start' => '07:30', 'end' => '20:00'], $this->day()['range']);
+    }
+
+    public function test_block_until_midnight_is_allowed_with_24_00(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $block = $this->json($this->api('POST', '/admin/api/blocks', [
+            'operatorId' => null, 'date' => self::DAY, 'start' => '18:00', 'end' => '24:00', 'reason' => 'Inventario',
+        ]), 201);
+        $this->assertSame('24:00', $block['end']);
+        $this->assertSame('2026-12-17 00:00', $block['to']);
+        $this->assertFalse($block['multiDay']);
+        $this->assertSame('2026-12-17 00:00:00', self::$db->value('SELECT end_at FROM closures'));
+
+        foreach (['24:01', '24:30'] as $bad) {
+            $this->json($this->api('POST', '/admin/api/blocks', [
+                'operatorId' => null, 'date' => self::DAY, 'start' => '18:00', 'end' => $bad, 'reason' => '',
+            ]), 422);
+        }
+        $this->json($this->api('POST', '/admin/api/blocks', [
+            'operatorId' => null, 'date' => self::DAY, 'start' => '24:00', 'end' => '24:00', 'reason' => '',
+        ]), 422);
     }
 }

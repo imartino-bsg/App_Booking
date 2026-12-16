@@ -59,6 +59,7 @@
                 <input type="email" name="email" id="f-email" autocomplete="off">
             </label>
         </div>
+        <p class="muted" id="f-contacts-locked" role="status" hidden></p>
         <p class="field-error" data-error-for="phone" hidden></p>
         <p class="field-error" data-error-for="email" hidden></p>
         <label class="check">
@@ -97,6 +98,7 @@
                 <input type="time" name="end" id="b-end" step="300" required>
             </label>
         </div>
+        <p class="muted" id="b-midnight">Per bloccare fino a fine giornata indica 00:00 come fine.</p>
         <label>Motivo
             <input type="text" name="reason" id="b-reason" maxlength="160">
         </label>

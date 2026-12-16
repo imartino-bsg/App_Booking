@@ -156,7 +156,8 @@ final class AgendaInput
         if ($start === null) {
             $errors['start'] = 'Ora non valida.';
         }
-        $end = self::time($in['end'] ?? null);
+        // "24:00" = fino a mezzanotte (fine della giornata), ammesso solo come fine.
+        $end = ($in['end'] ?? null) === '24:00' ? [24, 0] : self::time($in['end'] ?? null);
         if ($end === null) {
             $errors['end'] = 'Ora non valida.';
         } elseif ($start !== null && $end <= $start) {
@@ -177,7 +178,7 @@ final class AgendaInput
                 null,
                 $operatorId,
                 $day->setTime($start[0], $start[1]),
-                $day->setTime($end[0], $end[1]),
+                $end[0] === 24 ? $day->modify('+1 day')->setTime(0, 0) : $day->setTime($end[0], $end[1]),
                 $reason === '' ? null : $reason,
             ),
             'errors' => [],

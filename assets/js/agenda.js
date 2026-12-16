@@ -182,6 +182,12 @@
         day.operators.forEach(function (op) {
             var col = el('div', 'agenda-col');
             col.style.height = rows * ROW_PX + 'px';
+            (op.breaks || []).forEach(function (br) {
+                var node = breakNode(br, start, end);
+                if (node) {
+                    col.appendChild(node);
+                }
+            });
             for (var r = 0; r < rows; r++) {
                 col.appendChild(slotButton(op, start + r * STEP, r));
             }
@@ -250,6 +256,21 @@
         node.style.height = Math.max(ROW_PX, ((to - from) / STEP) * ROW_PX) + 'px';
     }
 
+    /** Pausa tra due fasce di lavoro (es. pranzo): solo ombreggiatura, gli spazi restano cliccabili. */
+    function breakNode(br, start, end) {
+        var from = Math.max(toMinutes(br.start), start);
+        var to = Math.min(toMinutes(br.end), end);
+        if (to <= from) {
+            return null;
+        }
+        var node = el('div', 'off-shift');
+        node.setAttribute('aria-hidden', 'true');
+        node.style.top = ((from - start) / STEP) * ROW_PX + 'px';
+        node.style.height = ((to - from) / STEP) * ROW_PX + 'px';
+        node.appendChild(el('span', 'label', 'Pausa'));
+        return node;
+    }
+
     function slotButton(op, minute, index) {
         var b = el('button', 'slot' + (minute % 60 === 0 ? ' hour' : ''));
         b.type = 'button';
@@ -314,6 +335,7 @@
         suggestions: document.getElementById('f-suggestions'),
         phone: document.getElementById('f-phone'),
         email: document.getElementById('f-email'),
+        contactsLocked: document.getElementById('f-contacts-locked'),
         send: document.getElementById('f-send'),
         notes: document.getElementById('f-notes'),
         whatsapp: document.getElementById('f-whatsapp'),
@@ -322,6 +344,8 @@
     };
     var editing = null;      // appuntamento in modifica, null = nuovo
     var selected = [];       // id dei servizi scelti
+    var originalIds = [];    // servizi salvati dell'appuntamento in modifica
+    var savedDuration = 0;   // durata salvata dell'appuntamento in modifica
     var durationDirty = false;
     var sendDirty = false;
     var searchTimer = null;
@@ -371,11 +395,30 @@
                 }
                 b.setAttribute('aria-pressed', i >= 0 ? 'false' : 'true');
                 if (!durationDirty) {
-                    f.duration.value = String(sumDuration());
+                    // In modifica, con gli stessi servizi di prima, resta la durata salvata (come fa il server).
+                    f.duration.value = String(editing && sameSet(selected, originalIds) ? savedDuration : sumDuration());
                 }
             });
             f.services.appendChild(b);
         });
+    }
+
+    function sameSet(a, b) {
+        if (a.length !== b.length) {
+            return false;
+        }
+        var x = a.slice().sort();
+        var y = b.slice().sort();
+        for (var i = 0; i < x.length; i++) {
+            if (x[i] !== y[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function contactsLocked() {
+        return !!(editing && editing.contactsLocked);
     }
 
     function sumDuration() {
@@ -404,11 +447,17 @@
         f.date.value = state.date;
         f.time.value = a ? a.start : preset.time;
         selected = a ? a.services.map(function (s) { return s.id; }).filter(function (id) { return id !== null; }) : [];
+        originalIds = selected.slice();
+        savedDuration = a ? durationOf(a) : 0;
         renderServices(a ? a.services : []);
-        f.duration.value = a ? String(toMinutes(a.end) - toMinutes(a.start)) : '';
+        f.duration.value = a ? String(savedDuration) : '';
         f.name.value = a ? a.customerName : '';
         f.phone.value = a && a.phone ? a.phone : '';
         f.email.value = a && a.email ? a.email : '';
+        // U1: i contatti di una prenotazione online sono del cliente Google, qui solo in lettura.
+        f.phone.readOnly = contactsLocked();
+        f.email.readOnly = contactsLocked();
+        show(f.contactsLocked, contactsLocked() ? 'Contatti del cliente online: non modificabili.' : '');
         f.send.checked = a ? (a.sendEmails && !!a.email) : false;
         f.notes.value = a && a.notes ? a.notes : '';
         form.querySelector('.edit-only').hidden = !a;
@@ -419,6 +468,12 @@
             f.whatsapp.removeAttribute('href');
         }
         openDialog(dialog);
+    }
+
+    /** Minuti tra inizio e fine (anche oltre la mezzanotte, con from/to completi). */
+    function durationOf(a) {
+        var d = toMinutes(a.end) - toMinutes(a.start);
+        return d > 0 ? d : d + 1440;
     }
 
     function appointmentBody(force) {
@@ -437,6 +492,11 @@
         if (durationDirty && f.duration.value !== '') {
             body.durationMinutes = parseInt(f.duration.value, 10);
         }
+        if (contactsLocked()) {
+            // chiavi assenti = contatti invariati
+            delete body.phone;
+            delete body.email;
+        }
         return body;
     }
 
@@ -450,11 +510,8 @@
                 closeDialog(dialog);
                 return load(f.date.value);
             }
-            if (res.status === 409 && res.data && res.data.conflicts) {
-                var who = res.data.conflicts.map(function (c) {
-                    return c.customerName + ' ' + c.start + '–' + c.end;
-                }).join(', ');
-                if (window.confirm('Si sovrappone a ' + who + '. Inserire comunque?')) {
+            if (res.status === 409 && res.data && (res.data.conflicts || res.data.blocks)) {
+                if (window.confirm(conflictMessage(res.data, f.date.value))) {
                     saveAppointment(true);
                 }
                 return;
@@ -468,6 +525,36 @@
             f.save.disabled = false;
             show(f.error, 'Connessione assente. Riprova.');
         });
+    }
+
+    /**
+     * Orario di un conflitto: solo le ore se sta dentro il giorno dell'appuntamento (fine a mezzanotte compresa),
+     * altrimenti date e ore complete (ferie, notte).
+     */
+    function span(item, date) {
+        var fromDay = item.from.slice(0, 10);
+        var toDay = item.to.slice(0, 10);
+        var sameDay = toDay === fromDay || (item.to.slice(11) === '00:00' && toDay === shiftDate(fromDay, 1));
+        if (fromDay === date && sameDay) {
+            return item.start + '–' + item.end;
+        }
+        return fullDate(item.from) + '–' + fullDate(item.to);
+    }
+
+    /** U2: blocchi e chiusure con il loro messaggio, sovrapposizioni con il loro; entrambi se ci sono entrambi. */
+    function conflictMessage(data, date) {
+        var parts = [];
+        (data.blocks || []).forEach(function (b) {
+            parts.push('Cade in una fascia bloccata (' + (b.reason || 'senza motivo') + ') ' + span(b, date) + '.');
+        });
+        var conflicts = data.conflicts || [];
+        if (conflicts.length) {
+            parts.push('Si sovrappone a ' + conflicts.map(function (c) {
+                return c.customerName + ' ' + span(c, date);
+            }).join(', ') + '.');
+        }
+        parts.push('Inserire comunque?');
+        return parts.join(' ');
     }
 
     function showFieldErrors(errors) {
@@ -546,10 +633,12 @@
                     }
                     b.addEventListener('click', function () {
                         f.name.value = c.name;
-                        f.phone.value = c.phone || '';
-                        f.email.value = c.email || '';
-                        if (!sendDirty) {
-                            f.send.checked = !!c.email;
+                        if (!contactsLocked()) {
+                            f.phone.value = c.phone || '';
+                            f.email.value = c.email || '';
+                            if (!sendDirty) {
+                                f.send.checked = !!c.email;
+                            }
                         }
                         clearSuggestions();
                     });
@@ -575,7 +664,8 @@
         save: document.getElementById('b-save'),
         remove: document.getElementById('b-delete'),
         times: document.getElementById('b-times'),
-        note: document.getElementById('b-note')
+        note: document.getElementById('b-note'),
+        midnight: document.getElementById('b-midnight')
     };
     var blockOpen = null; // blocco esistente mostrato, null = nuovo
 
@@ -593,12 +683,13 @@
         bf.operator.value = b && b.operatorId !== null ? String(b.operatorId) : '';
         bf.date.value = state.date;
         bf.start.value = b ? b.start : '';
-        bf.end.value = b ? (b.end === '24:00' ? '23:59' : b.end) : '';
+        bf.end.value = b ? (b.end === '24:00' ? '00:00' : b.end) : '';
         bf.reason.value = b && b.reason ? b.reason : '';
         [bf.operator, bf.date, bf.start, bf.end, bf.reason].forEach(function (input) {
             input.disabled = !!b;
         });
         bf.save.hidden = !!b;
+        bf.midnight.hidden = !!b;
         bf.remove.hidden = !b || multi;
         openDialog(blockDialog);
     }
@@ -614,7 +705,8 @@
             operatorId: bf.operator.value === '' ? null : parseInt(bf.operator.value, 10),
             date: bf.date.value,
             start: bf.start.value,
-            end: bf.end.value,
+            // 00:00 come fine = fino a mezzanotte
+            end: bf.end.value === '00:00' ? '24:00' : bf.end.value,
             reason: bf.reason.value
         }).then(function (res) {
             bf.save.disabled = false;

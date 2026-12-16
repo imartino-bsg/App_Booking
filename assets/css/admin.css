@@ -68,6 +68,12 @@ body.admin { background: #f1f5f9; }
     background: repeating-linear-gradient(45deg, #e5e7eb, #e5e7eb 8px, #d1d5db 8px, #d1d5db 16px);
 }
 .agenda .block .time { font-weight: 700; }
+.agenda .off-shift {
+    position: absolute; left: 0; right: 0; z-index: 0; pointer-events: none;
+    background: repeating-linear-gradient(-45deg, #f3f4f6, #f3f4f6 6px, #e5e7eb 6px, #e5e7eb 12px);
+}
+.agenda .off-shift .label { display: block; padding: .2rem .45rem; font-size: .75rem; color: #6b7280; }
+.agenda-dialog input[readonly] { background: #f3f4f6; color: #374151; }
 
 .agenda-dialog { width: min(40rem, 96vw); max-height: 94vh; border: 0; border-radius: 10px; padding: 1.25rem; box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
 .agenda-dialog::backdrop { background: rgba(15, 23, 42, .5); }
