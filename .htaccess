@@ -5,6 +5,10 @@ RewriteEngine On
 RewriteRule ^\.well-known/ - [L]
 
 # HTTPS forzato (escluso localhost)
+# Il nome di destinazione viene da HTTP_HOST, cioè dalla richiesta stessa: è lo schema standard. Sull'hosting
+# condiviso Apache consegna a questo sito solo le richieste il cui Host è uno dei suoi domini; anche altrove il
+# redirect porta soltanto al nome che il client ha appena inviato (stesso percorso, in https), quindi non serve
+# a mandare un visitatore altrove. Scelta voluta: nessun dominio da scrivere qui a mano.
 RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !=https [NC]
 RewriteCond %{HTTP_HOST} !^localhost(:\d+)?$ [NC]
