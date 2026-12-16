@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Install;
 
+use App\Http\OriginalScheme;
 use Closure;
 
 /**
@@ -95,20 +96,17 @@ final class RequirementsChecker
             return false;
         }
         $path = $basePath . '/install/rewrite-check';
-        $directHttps = !in_array(strtolower((string) ($server['HTTPS'] ?? '')), ['', 'off'], true);
-        $forwardedProto = strtolower(trim((string) ($server['HTTP_X_FORWARDED_PROTO'] ?? '')));
-        $forwarded = $forwardedProto !== '' || trim((string) ($server['HTTP_FORWARDED'] ?? '')) !== '';
+        $https = OriginalScheme::isHttps($server); // senza proxy è lo schema del server (HTTPS=on)
+        $forwarded = OriginalScheme::isForwarded($server);
 
         $addr = (string) ($server['SERVER_ADDR'] ?? '');
         $port = (string) ($server['SERVER_PORT'] ?? '');
         if (!$forwarded && filter_var($addr, FILTER_VALIDATE_IP) !== false && preg_match('/^\d{1,5}$/', $port) === 1) {
             $name = (string) preg_replace('/:\d+$/', '', $host);
-            if ($probe(($directHttps ? 'https' : 'http') . '://' . $name . ':' . $port . $path, $addr)) {
+            if ($probe(($https ? 'https' : 'http') . '://' . $name . ':' . $port . $path, $addr)) {
                 return true;
             }
         }
-
-        $https = $directHttps || $forwardedProto === 'https';
 
         return $probe(($https ? 'https' : 'http') . '://' . $host . $path, null);
     }

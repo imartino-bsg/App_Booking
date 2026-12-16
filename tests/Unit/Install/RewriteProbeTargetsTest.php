@@ -90,4 +90,14 @@ final class RewriteProbeTargetsTest extends TestCase
         $this->assertFalse($ok);
         $this->assertSame([], $calls);
     }
+
+    /** Il nuovo tentativo col nome del sito usa lo schema del visitatore anche da Forwarded o da un X-Forwarded-Proto con più valori. */
+    public function test_fallback_reads_forwarded_and_multi_value_x_forwarded_proto(): void
+    {
+        [, $calls] = $this->run_(['HTTP_HOST' => 'salone.it', 'HTTP_FORWARDED' => 'for=1.2.3.4;proto=https', 'SERVER_ADDR' => '10.0.0.5', 'SERVER_PORT' => '80'], [true]);
+        $this->assertSame([['https://salone.it/salone/install/rewrite-check', null]], $calls);
+
+        [, $calls] = $this->run_(['HTTP_HOST' => 'salone.it', 'HTTP_X_FORWARDED_PROTO' => 'HTTPS, http'], [true]);
+        $this->assertSame([['https://salone.it/salone/install/rewrite-check', null]], $calls);
+    }
 }

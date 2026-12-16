@@ -21,6 +21,7 @@ use App\Config\Settings;
 use App\Db\Database;
 use App\Db\Migrator;
 use App\Http\ErrorPage;
+use App\Http\OriginalScheme;
 use App\Http\Request;
 use App\Http\Response;
 use App\Http\Router;
@@ -474,8 +475,7 @@ final class App
 
     private static function requestIsHttps(): bool
     {
-        return !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['', 'off'], true)
-            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+        return OriginalScheme::isHttps($_SERVER);
     }
 
     /** mod_rewrite: chiede /install/rewrite-check allo stesso host, come farebbe un visitatore. */
