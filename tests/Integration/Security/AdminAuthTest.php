@@ -279,6 +279,19 @@ final class AdminAuthTest extends DbTestCase
         $this->assertNull($app->adminAuth()->current());
     }
 
+    public function test_invalid_utf8_email_is_a_failed_login_without_queries(): void
+    {
+        $bad = "o\xC3@x.it"; // byte UTF-8 troncato: MariaDB rifiuterebbe la stringa nella query
+        $this->assertNull($this->auth->attempt($bad, 'qualunque', '1.2.3.4'));
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+
+        $app = $this->app($this->session);
+        $token = $app->csrf()->token();
+        $r = $app->handle(new Request('POST', '/admin/login', [], ['_csrf' => $token, 'email' => $bad, 'password' => 'no']));
+        $this->assertSame(401, $r->status);
+        $this->assertStringContainsString('Email o password non corretti.', $r->body);
+    }
+
     public function test_lockout_message_over_http(): void
     {
         $app = $this->app($this->session);

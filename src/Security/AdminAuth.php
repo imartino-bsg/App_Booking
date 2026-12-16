@@ -37,9 +37,10 @@ final class AdminAuth
     /** @throws TooManyAttempts dopo 5 errori in 15 minuti per la stessa email, anche con la password giusta */
     public function attempt(string $email, string $password, string $ip): ?AdminUser
     {
-        $email = self::normalize($email);
-        if (mb_strlen($email) > self::MAX_EMAIL_LENGTH) {
-            // Nessuna utenza può avere un'email così lunga: tentativo fallito, senza interrogare login_attempts.
+        $email = mb_check_encoding($email, 'UTF-8') ? self::normalize($email) : '';
+        if ($email === '' || mb_strlen($email) > self::MAX_EMAIL_LENGTH) {
+            // Email vuota, non UTF-8 valida o più lunga della colonna: nessuna utenza corrisponde. Tentativo fallito,
+            // senza interrogare il database (che rifiuterebbe o altererebbe la stringa).
             password_verify($password, self::DUMMY_HASH);
             return null;
         }
