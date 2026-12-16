@@ -49,11 +49,7 @@ final class Migrator
         // solo la registrazione, quindi si controlla inTransaction() prima del commit.
         $pdo->beginTransaction();
         try {
-            foreach (preg_split('/;[ \t]*\r?\n/', $sql) as $statement) {
-                $statement = trim($statement);
-                if ($statement === '' || $this->onlyComments($statement)) {
-                    continue;
-                }
+            foreach (self::splitStatements($sql) as $statement) {
                 $this->db->exec($statement);
             }
             $this->db->insert('schema_migrations', ['version' => $name, 'applied_at' => date('Y-m-d H:i:s')]);
@@ -68,14 +64,44 @@ final class Migrator
         }
     }
 
-    private function onlyComments(string $statement): bool
+    /**
+     * Divide un file SQL nelle singole istruzioni: il ';' separa solo fuori da stringhe ('…', "…", `…`, con
+     * apici raddoppiati o preceduti da backslash) e da commenti (-- , #, a blocco). I commenti vengono tolti e le
+     * istruzioni vuote scartate.
+     * @return list<string>
+     */
+    public static function splitStatements(string $sql): array
     {
-        foreach (explode("\n", $statement) as $line) {
-            $line = trim($line);
-            if ($line !== '' && !str_starts_with($line, '--')) {
-                return false;
+        $statements = [];
+        $current = '';
+        $len = strlen($sql);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $sql[$i];
+            $next = $sql[$i + 1] ?? '';
+            if ($c === "'" || $c === '"' || $c === '`') {
+                $end = $i + 1;
+                while ($end < $len && $sql[$end] !== $c) {
+                    $end += ($sql[$end] === '\\' && $c !== '`') ? 2 : 1;
+                }
+                $current .= substr($sql, $i, $end - $i + 1);
+                $i = $end;
+            } elseif ($c === '#' || ($c === '-' && $next === '-' && ($i + 2 >= $len || ctype_space($sql[$i + 2])))) {
+                $eol = strpos($sql, "\n", $i);
+                $i = $eol === false ? $len : $eol - 1;
+                $current .= ' ';
+            } elseif ($c === '/' && $next === '*') {
+                $close = strpos($sql, '*/', $i + 2);
+                $i = $close === false ? $len : $close + 1;
+                $current .= ' ';
+            } elseif ($c === ';') {
+                $statements[] = $current;
+                $current = '';
+            } else {
+                $current .= $c;
             }
         }
-        return true;
+        $statements[] = $current;
+
+        return array_values(array_filter(array_map('trim', $statements), static fn (string $s): bool => $s !== ''));
     }
 }
