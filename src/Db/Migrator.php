@@ -49,8 +49,10 @@ final class Migrator
         // solo la registrazione, quindi si controlla inTransaction() prima del commit.
         $pdo->beginTransaction();
         try {
+            // Protocollo testuale (non istruzioni preparate): le migrazioni non hanno parametri e possono usare
+            // PREPARE/EXECUTE per i passi condizionali, che il protocollo delle istruzioni preparate rifiuta.
             foreach (self::splitStatements($sql) as $statement) {
-                $this->db->exec($statement);
+                $pdo->exec($statement);
             }
             $this->db->insert('schema_migrations', ['version' => $name, 'applied_at' => date('Y-m-d H:i:s')]);
             if ($pdo->inTransaction()) {
