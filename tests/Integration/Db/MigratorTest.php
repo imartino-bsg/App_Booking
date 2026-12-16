@@ -102,6 +102,19 @@ final class MigratorTest extends TestCase
         $this->assertSame([], Migrator::splitStatements("-- niente\n/* da fare; */\n  ;\n"));
     }
 
+    /** I commenti eseguibili di MySQL (barra-asterisco-punto esclamativo, es. con versione 50503) sono codice: restano. */
+    public function test_executable_comments_are_kept(): void
+    {
+        $this->assertSame(
+            ["CREATE TABLE x (id INT) /*!50503 ENGINE=InnoDB; */", "SET /*! NAMES utf8mb4 */"],
+            Migrator::splitStatements("CREATE TABLE x (id INT) /*!50503 ENGINE=InnoDB; */;\nSET /*! NAMES utf8mb4 */;\n/* normale */"),
+        );
+
+        $dir = $this->migrations(['001_t.sql' => "CREATE TABLE t (id INT) /*!50503 ENGINE=MyISAM */;\n"]);
+        (new Migrator($this->db, $dir))->migrate();
+        $this->assertSame('MyISAM', $this->db->value("SELECT engine FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 't'"));
+    }
+
     public function test_files_are_applied_in_name_order(): void
     {
         $dir = $this->migrations([

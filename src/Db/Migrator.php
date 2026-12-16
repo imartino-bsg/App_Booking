@@ -66,8 +66,8 @@ final class Migrator
 
     /**
      * Divide un file SQL nelle singole istruzioni: il ';' separa solo fuori da stringhe ('…', "…", `…`, con
-     * apici raddoppiati o preceduti da backslash) e da commenti (-- , #, a blocco). I commenti vengono tolti e le
-     * istruzioni vuote scartate.
+     * apici raddoppiati o preceduti da backslash) e da commenti (-- , #, a blocco). I commenti vengono tolti, tranne quelli eseguibili di
+     * MySQL (blocco che inizia con il punto esclamativo, anche con versione), lasciati intatti; le istruzioni vuote sono scartate.
      * @return list<string>
      */
     public static function splitStatements(string $sql): array
@@ -91,8 +91,10 @@ final class Migrator
                 $current .= ' ';
             } elseif ($c === '/' && $next === '*') {
                 $close = strpos($sql, '*/', $i + 2);
-                $i = $close === false ? $len : $close + 1;
-                $current .= ' ';
+                $end = $close === false ? $len : $close + 2;
+                // Commento eseguibile di MySQL/MariaDB (barra-asterisco-!): è codice, resta com'è.
+                $current .= ($sql[$i + 2] ?? '') === '!' ? substr($sql, $i, $end - $i) : ' ';
+                $i = $end - 1;
             } elseif ($c === ';') {
                 $statements[] = $current;
                 $current = '';
