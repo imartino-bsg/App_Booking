@@ -27,7 +27,7 @@ final class SmtpMailer implements Mailer
     {
         $toFile = $this->config->get('smtp.host') === self::FILE_HOST;
         if ($toFile && !$this->config->isDev()) {
-            throw new RuntimeException('Il server SMTP "file" è ammesso solo in sviluppo.');
+            throw new MailerConfigError('Il server SMTP «file» funziona solo in sviluppo: inserisci il server SMTP del tuo provider di posta.');
         }
         $m = new PHPMailer(true); // lancia eccezioni
         $m->CharSet = PHPMailer::CHARSET_UTF8;

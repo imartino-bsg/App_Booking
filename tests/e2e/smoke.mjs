@@ -32,9 +32,16 @@ async function step(name, fn) {
         console.log(`OK   ${name}`);
         return result;
     } catch (e) {
-        console.error(`FAIL ${name}\n     ${e && e.message ? e.message.split('\n')[0] : e}`);
+        console.error(`FAIL ${name}\n     ${firstLine(e)}`);
+        if (e && typeof e === 'object') {
+            e.reported = true;
+        }
         throw e;
     }
+}
+
+function firstLine(e) {
+    return e && e.message ? e.message.split('\n')[0] : String(e);
 }
 
 /** Passo 1: un cliente prenota dal telefono, con login Google finto. */
@@ -135,6 +142,27 @@ async function ownerAgenda(browser, booked) {
         const manual = page.locator('#agenda-grid .appt').filter({ hasText: 'Mario Rossi' });
         await manual.first().waitFor();
         check(await manual.count() === 1, 'l\'appuntamento manuale non compare una volta sola');
+
+        // U2: blocco una fascia dell'operatore e ci inserisco un appuntamento: il browser chiede conferma.
+        await page.getByRole('button', { name: 'Blocca fascia' }).click();
+        const blockDialog = page.locator('#block-dialog');
+        await blockDialog.waitFor();
+        await blockDialog.locator('#b-operator').selectOption({ label: operator });
+        await blockDialog.locator('#b-start').fill('18:00');
+        await blockDialog.locator('#b-end').fill('18:30');
+        await blockDialog.locator('#b-reason').fill('Corso');
+        await blockDialog.getByRole('button', { name: 'Salva' }).click();
+        await page.locator('#agenda-grid .block').filter({ hasText: 'Corso' }).first().waitFor();
+        await page.locator(`#agenda-grid button.slot[aria-label="Nuovo appuntamento ${operator} alle 18:00"]`)
+            .dispatchEvent('click');
+        await dialog.waitFor();
+        await dialog.locator('#f-services button', { hasText: 'Piega' }).click();
+        await dialog.locator('#f-name').fill('Lucia Neri');
+        const blocked = page.waitForEvent('dialog');
+        await dialog.getByRole('button', { name: 'Salva' }).click();
+        const blockConfirm = await blocked;
+        check(blockConfirm.message().startsWith('Cade in una fascia bloccata (Corso) 18:00–18:30'), 'manca la conferma della fascia bloccata');
+        await page.locator('#agenda-grid .appt').filter({ hasText: 'Lucia Neri' }).first().waitFor();
         await page.mouse.move(0, 0); // niente evidenziazione di uno slot sotto il puntatore nello screenshot
         await page.screenshot({ path: join(SHOTS, 'agenda.png'), fullPage: true });
 
@@ -185,9 +213,16 @@ function decodedSubject(raw) {
         });
 }
 
-const browser = await chromium.launch();
+// Errori fuori dai passi (avvio del browser, promesse non gestite): registrati anche loro, con codice d'uscita 1.
+process.on('unhandledRejection', (e) => {
+    console.error(`FAIL errore non gestito\n     ${firstLine(e)}`);
+    process.exit(1);
+});
+
+let browser = null;
 let failed = false;
 try {
+    browser = await chromium.launch();
     const booked = await step('1. prenotazione dal telefono', () => customerBooks(browser));
     console.log(`     prenotato il ${booked.date} alle ${booked.time}`);
     const operator = await step('2. agenda del titolare sul tablet', () => ownerAgenda(browser, booked));
@@ -196,7 +231,12 @@ try {
     console.log(`     ${mail}`);
 } catch (e) {
     failed = true;
+    if (!e || !e.reported) {
+        console.error(`FAIL fuori dai passi\n     ${firstLine(e)}`);
+    }
 } finally {
-    await browser.close();
+    if (browser) {
+        await browser.close();
+    }
 }
 process.exit(failed ? 1 : 0);

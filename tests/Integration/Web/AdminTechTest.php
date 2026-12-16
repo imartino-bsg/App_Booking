@@ -174,6 +174,24 @@ final class AdminTechTest extends WebTestCase
         $this->assertStringNotContainsString('Could not authenticate', $r->body);
     }
 
+    public function test_test_email_with_the_dev_file_host_in_production_explains_why(): void
+    {
+        $this->app()->useMailerFactory(static fn (array $smtp) => new \App\Notify\SmtpMailer(
+            InstallConfig::fromArray(['smtp' => $smtp, 'app' => ['env' => 'prod']])
+        ));
+        $this->loginAdmin(Role::Installer);
+        $log = tempnam(sys_get_temp_dir(), 'log');
+        $old = ini_set('error_log', $log);
+        try {
+            $r = $this->request('POST', '/admin/tecnico', $this->formData(['action' => 'test', 'smtp_host' => 'file']));
+            $this->assertStringContainsString('Il server SMTP «file» funziona solo in sviluppo', $r->body);
+            $this->assertStringContainsString('Il server SMTP «file» funziona solo in sviluppo', (string) file_get_contents($log));
+        } finally {
+            ini_set('error_log', (string) $old);
+            unlink($log);
+        }
+    }
+
     public function test_google_credentials_can_be_removed(): void
     {
         $this->loginAdmin(Role::Installer);

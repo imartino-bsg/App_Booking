@@ -5,8 +5,9 @@ declare(strict_types=1);
 /**
  * Sviluppo locale: ricrea da zero il database di sviluppo con dati di esempio (account, orari, servizi,
  * operatori, testi della vetrina) e svuota data/mail/. Rilanciabile: ogni volta riparte da un database pulito.
- * Rifiuta di partire se data/config.php non è una config di sviluppo (app.env = 'dev').
- * Uso: php bin/dev-config.php && php bin/dev-seed.php
+ * Rifiuta di partire se data/config.php non è una config di sviluppo (app.env = 'dev') o se il database non si
+ * chiama booking_… (cancella TUTTE le tabelle: mai su un database vero).
+ * Uso: php bin/dev-config.php && php bin/dev-seed.php [percorso della config, per i test]
  */
 
 require __DIR__ . '/../vendor/autoload.php';
@@ -20,9 +21,14 @@ use App\Db\Migrator;
 use App\Security\Role;
 
 $root = dirname(__DIR__);
-$config = InstallConfig::load($root . '/data/config.php');
+$config = InstallConfig::load($argv[1] ?? $root . '/data/config.php');
 if (!$config->isDev() || !$config->isInstalled()) {
     fwrite(STDERR, "dev-seed: serve una config di sviluppo (app.env = 'dev'): lancia prima php bin/dev-config.php\n");
+    exit(1);
+}
+$dbName = preg_match('/(?:^|[:;])dbname=([^;]*)/', (string) $config->get('db.dsn'), $m) === 1 ? $m[1] : '';
+if (!str_starts_with($dbName, 'booking_')) {
+    fwrite(STDERR, "dev-seed: rifiuto di cancellare il database \"{$dbName}\": il nome deve iniziare con booking_ (es. booking_dev)\n");
     exit(1);
 }
 

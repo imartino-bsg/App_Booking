@@ -60,7 +60,8 @@ final class SmtpMailerTest extends TestCase
 
     public function test_file_mode_is_refused_outside_dev(): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(\App\Notify\MailerConfigError::class);
+        $this->expectExceptionMessage('Il server SMTP «file» funziona solo in sviluppo: inserisci il server SMTP del tuo provider di posta.');
         try {
             $this->mailer('prod')->send('anna@example.test', 'Anna', 'Oggetto', '<p>x</p>', 'x', []);
         } finally {

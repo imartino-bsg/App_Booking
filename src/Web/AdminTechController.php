@@ -11,6 +11,7 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Install\ConfigForm;
 use App\Notify\Mailer;
+use App\Notify\MailerConfigError;
 use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Session;
@@ -179,6 +180,10 @@ final class AdminTechController
             );
 
             return [true, 'Email di prova inviata a ' . $to . '.'];
+        } catch (MailerConfigError $e) {
+            error_log('Email di prova: ' . $e->getMessage());
+
+            return [false, 'Invio non riuscito: ' . $e->getMessage()];
         } catch (Throwable $e) {
             error_log('Email di prova: ' . $e->getMessage());
 

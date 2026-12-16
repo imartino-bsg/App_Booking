@@ -21,7 +21,8 @@ vendor/bin/phpunit
 ```
 
 - `bin/dev-config.php` scrive `data/config.php` (ambiente `dev`); `bin/dev-seed.php` ricrea da zero i dati di esempio
-  ed è rilanciabile (rifiuta di partire se la config non è di sviluppo).
+  ed è rilanciabile. Attenzione: **cancella tutti i dati di `booking_dev`** (tutte le tabelle) e svuota `data/mail/`;
+  rifiuta di partire se la config non è di sviluppo o se il nome del database non inizia con `booking_`.
 - Area riservata su http://127.0.0.1:8080/admin: `titolare@example.test` o `installer@example.test`, password `password-dev-1`.
 - Al login Google basta scrivere un'email qualsiasi (es. `anna@example.test`).
 - `tests/e2e/smoke.mjs` prova prenotazione dal telefono, agenda sul tablet ed email di conferma; gli screenshot
