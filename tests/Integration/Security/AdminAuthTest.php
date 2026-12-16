@@ -591,4 +591,77 @@ final class AdminAuthTest extends DbTestCase
         $this->assertStringNotContainsString('&quot;', $m[1]);
         $this->assertStringContainsString('src="/sub/media/logo.png"', $r->body);
     }
+
+    public function test_login_lock_wait_is_short(): void
+    {
+        $param = (new \ReflectionMethod(AdminAuth::class, '__construct'))->getParameters()[6];
+        $this->assertSame('lockSeconds', $param->getName());
+        $wait = $param->getDefaultValue();
+        $this->assertGreaterThanOrEqual(1, $wait);
+        $this->assertLessThanOrEqual(2, $wait, 'su un hosting condiviso un processo PHP non resta fermo 5 secondi');
+    }
+
+    public function test_release_lock_failure_does_not_mask_the_lockout(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        for ($i = 0; $i < 5; $i++) {
+            $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
+        }
+        $pdo = $this->racingConnection();
+        $pdo->raceBefore('SELECT RELEASE_LOCK', static function (): void {
+            throw new \RuntimeException('connessione persa');
+        });
+        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock, 0);
+        $log = tempnam(sys_get_temp_dir(), 'log');
+        $old = ini_set('error_log', $log);
+        try {
+            $auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4');
+            $this->fail('atteso TooManyAttempts');
+        } catch (TooManyAttempts) {
+            $this->assertStringContainsString('connessione persa', (string) file_get_contents($log));
+        } finally {
+            ini_set('error_log', (string) $old);
+            unlink($log);
+        }
+    }
+
+    public function test_release_lock_failure_after_a_normal_attempt_is_only_logged(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $pdo = $this->racingConnection();
+        $pdo->raceBefore('SELECT RELEASE_LOCK', static function (): void {
+            throw new \RuntimeException('connessione persa');
+        });
+        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock, 0);
+        $old = ini_set('error_log', '/dev/null');
+        try {
+            $this->assertNotNull($auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
+        } finally {
+            ini_set('error_log', (string) $old);
+        }
+    }
+
+    public function test_ipv6_addresses_are_grouped_by_their_64_prefix(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        for ($i = 1; $i <= 5; $i++) {
+            $this->auth->attempt('t@x.it', 'sbagliata', "2001:db8:1:2::{$i}");
+        }
+        $this->assertSame(['2001:db8:1:2::/64'], array_column(self::$db->all('SELECT DISTINCT ip FROM login_attempts'), 'ip'));
+        try {
+            $this->auth->attempt('t@x.it', 'passwordgiusta1', '2001:db8:1:2:ffff:ffff:ffff:ffff');
+            $this->fail('atteso TooManyAttempts: stessa rete /64');
+        } catch (TooManyAttempts) {
+        }
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '2001:db8:1:3::1'), 'altra /64');
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
+    }
+
+    public function test_ip_key_keeps_ipv4_and_garbage_as_they_are(): void
+    {
+        $this->assertSame('1.2.3.4', AdminAuth::ipKey('1.2.3.4'));
+        $this->assertSame('2001:db8::/64', AdminAuth::ipKey('2001:0db8:0000:0000:abcd::1'));
+        $this->assertSame('::ffff:1.2.3.4', AdminAuth::ipKey('::ffff:1.2.3.4'), 'IPv4 mappato: resta per indirizzo');
+        $this->assertSame('sconosciuto', AdminAuth::ipKey('sconosciuto'));
+    }
 }

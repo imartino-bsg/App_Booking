@@ -60,21 +60,28 @@ final class PseudoCron
                     return null;
                 }
                 $this->settings->set('cron_last_run', (string) $now->getTimestamp());
-                $sent = $this->scheduler->run($now);
-                foreach ($this->housekeeping as $task) {
-                    try {
-                        $task($now);
-                    } catch (Throwable $e) {
-                        error_log('Pulizia del cron: ' . get_class($e) . ': ' . $e->getMessage());
-                    }
+                try {
+                    return $this->scheduler->run($now);
+                } finally {
+                    // Le pulizie non dipendono dai promemoria: girano anche se l'invio è fallito (l'errore resta).
+                    $this->housekeep($now);
                 }
-
-                return $sent;
             } finally {
                 flock($handle, LOCK_UN);
             }
         } finally {
             fclose($handle);
+        }
+    }
+
+    private function housekeep(DateTimeImmutable $now): void
+    {
+        foreach ($this->housekeeping as $task) {
+            try {
+                $task($now);
+            } catch (Throwable $e) {
+                error_log('Pulizia del cron: ' . get_class($e) . ': ' . $e->getMessage());
+            }
         }
     }
 

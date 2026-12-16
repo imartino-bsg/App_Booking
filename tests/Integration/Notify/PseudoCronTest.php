@@ -152,4 +152,31 @@ final class PseudoCronTest extends DbTestCase
         }
         $this->assertSame(['2026-12-16 10:00'], $calls);
     }
+
+    public function test_housekeeping_runs_even_when_the_reminders_fail(): void
+    {
+        $this->dueAppointment();
+        $failing = new class implements \App\Notify\Notifier {
+            public function notify(\App\Notify\Kind $kind, \App\Booking\Appointment $a): void
+            {
+                throw new \RuntimeException('smtp giù');
+            }
+        };
+        $calls = 0;
+        $cron = new PseudoCron(new ReminderScheduler(new AppointmentRepository(self::$db), $failing, $this->settings), $this->settings, $this->lock, 300, [
+            static function () use (&$calls): void {
+                $calls++;
+            },
+        ]);
+        try {
+            $cron->runNow($this->now());
+            $this->fail('l\'errore dei promemoria resta visibile');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('smtp giù', $e->getMessage());
+        }
+        $this->assertSame(1, $calls);
+        $h = fopen($this->lock, 'c');
+        $this->assertTrue(flock($h, LOCK_EX | LOCK_NB), 'lock rilasciato');
+        fclose($h);
+    }
 }

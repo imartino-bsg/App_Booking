@@ -36,8 +36,11 @@ final class AdminAuth
         private readonly View $view,
         private readonly InstallConfig $config,
         private readonly Clock $clock,
-        /** Attesa massima del lock per email (GET_LOCK): chi non lo ottiene in tempo è trattato come bloccato. */
-        private readonly int $lockSeconds = 5,
+        /**
+         * Attesa massima del lock per email (GET_LOCK): chi non lo ottiene in tempo è trattato come bloccato. Breve,
+         * perché sugli hosting condivisi i processi PHP sono pochi e uno fermo ad aspettare ne toglie uno al sito.
+         */
+        private readonly int $lockSeconds = 2,
     ) {
     }
 
@@ -62,6 +65,7 @@ final class AdminAuth
             password_verify($password, self::DUMMY_HASH);
             return null;
         }
+        $ip = self::ipKey($ip);
         $this->recordAttempt($email, $ip);
 
         $row = $this->db->one('SELECT id, email, password_hash, role FROM admin_users WHERE email = ?', [$email]);
@@ -111,8 +115,31 @@ final class AdminAuth
                 throw new TooManyAttempts('Troppi tentativi di accesso.');
             }
         } finally {
-            $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+            try {
+                $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+            } catch (\Throwable $e) {
+                // Non deve coprire l'esito (o l'eccezione) del tentativo; MySQL rilascia comunque il lock quando la
+                // connessione si chiude, a fine richiesta.
+                error_log('Login: rilascio del lock non riuscito: ' . get_class($e) . ': ' . $e->getMessage());
+            }
         }
+    }
+
+    /**
+     * Chiave dell'indirizzo per i tentativi: un IPv4 (anche mappato in IPv6) resta com'è; un IPv6 diventa la sua rete
+     * /64, che di solito è assegnata intera a un solo cliente (cambiare indirizzo dentro la /64 non aggira il blocco).
+     */
+    public static function ipKey(string $ip): string
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+            return $ip;
+        }
+        $bin = (string) inet_pton($ip);
+        if (str_starts_with($bin, str_repeat("\0", 10) . "\xff\xff")) {
+            return $ip;
+        }
+
+        return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
     }
 
     public function current(): ?AdminUser
