@@ -123,7 +123,9 @@ final class AdminTechController
                 return $this->render(['errors' => $smtp['errors'], 'old' => $old], 422);
             }
 
-            return $this->render(['old' => $old, 'flash' => $this->sendTest($smtp['config']['smtp'])]);
+            [$sent, $message] = $this->sendTest($smtp['config']['smtp']);
+
+            return $this->render(['old' => $old] + ($sent ? ['flash' => $message] : ['flashError' => $message]));
         }
 
         $errors = $salon['errors'] + $smtp['errors'] + $google['errors'];
@@ -159,8 +161,11 @@ final class AdminTechController
         return Response::redirect($this->basePath . '/admin/tecnico');
     }
 
-    /** @param array<string,mixed> $smtp */
-    private function sendTest(array $smtp): string
+    /**
+     * @param array<string,mixed> $smtp
+     * @return array{0: bool, 1: string} inviata e messaggio da mostrare
+     */
+    private function sendTest(array $smtp): array
     {
         $to = (string) $this->auth->current()?->email;
         try {
@@ -173,11 +178,11 @@ final class AdminTechController
                 [],
             );
 
-            return 'Email di prova inviata a ' . $to . '.';
+            return [true, 'Email di prova inviata a ' . $to . '.'];
         } catch (Throwable $e) {
             error_log('Email di prova: ' . $e->getMessage());
 
-            return 'Invio non riuscito: controlla server, porta, sicurezza, utente e password. I dettagli sono nel registro degli errori di PHP.';
+            return [false, 'Invio non riuscito: controlla server, porta, sicurezza, utente e password. I dettagli sono nel registro degli errori di PHP.'];
         }
     }
 
@@ -194,9 +199,11 @@ final class AdminTechController
             'pending' => (new Migrator($this->db, $this->root . '/migrations'))->pending(),
             'errors' => $extra['errors'] ?? [],
             'values' => $values,
-            'logo' => (string) $this->config->get('branding.logo', ''),
+            'logoUrl' => (string) $this->config->get('branding.logo', '') !== ''
+                ? $this->basePath . '/media/' . $this->config->get('branding.logo') : '',
             'hasSmtpPass' => (string) $this->config->get('smtp.pass', '') !== '',
             'hasGoogleSecret' => (string) $this->config->get('google.client_secret', '') !== '',
+            'canRemoveGoogle' => (string) $this->config->get('google.client_id', '') !== '',
             'appVersion' => is_string($version) ? trim($version) : '',
             'dbVersion' => (string) $this->db->value('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1'),
             'cron' => 'php ' . (realpath($this->root) ?: $this->root) . '/bin/cron.php',

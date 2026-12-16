@@ -119,6 +119,11 @@ final class ConfigForm
      */
     public static function google(array $in, string $currentSecret): array
     {
+        if (self::str($in, 'google_remove') === '1') {
+            // "Rimuovi credenziali Google": client ID e secret tolti insieme; l'accesso dei clienti con Google resta
+            // spento finché non se ne inseriscono di nuove.
+            return ['config' => ['google' => ['client_id' => '', 'client_secret' => '']], 'old' => ['google_client_id' => ''], 'errors' => []];
+        }
         $old = ['google_client_id' => self::str($in, 'google_client_id')];
         $given = self::str($in, 'google_client_secret');
         $secret = $given !== '' ? $given : $currentSecret;

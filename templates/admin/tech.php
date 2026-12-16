@@ -2,7 +2,7 @@
 /**
  * Sezione tecnica (solo installatore).
  * @var array<string,string> $values @var array<string,string> $errors @var string|null $flash
- * @var string $appVersion @var string $dbVersion @var string $cron @var string $logo
+ * @var string $appVersion @var string $dbVersion @var string $cron @var string $logoUrl
  * @var bool $hasSmtpPass @var bool $hasGoogleSecret @var string|null $flashError
  * @var list<string> $pending migrazioni non ancora applicate
  */

@@ -19,3 +19,8 @@ $redirectUri = \App\Install\ConfigForm::redirectUri($values['base_url']);
         <input type="password" name="google_client_secret" value="" autocomplete="off"<?= $hasGoogleSecret ? ' placeholder="Già inserito: lascia vuoto per non cambiarlo"' : '' ?>>
         <?php if ($m = $err('google_client_secret')): ?><span class="error" role="alert"><?= $e($m) ?></span><?php endif; ?>
     </label>
+<?php if (!empty($canRemoveGoogle)): ?>
+    <label class="check full">
+        <input type="checkbox" name="google_remove" value="1"> Rimuovi credenziali Google (i clienti non potranno accedere finché non ne inserisci di nuove)
+    </label>
+<?php endif; ?>

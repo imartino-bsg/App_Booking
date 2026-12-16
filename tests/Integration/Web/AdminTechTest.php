@@ -169,8 +169,42 @@ final class AdminTechTest extends WebTestCase
 
         $r = $this->request('POST', '/admin/tecnico', $this->formData(['action' => 'test']));
 
-        $this->assertStringContainsString('Invio non riuscito', $r->body);
+        $this->assertSame(200, $r->status, 'la pagina risponde: è la prova a non essere riuscita');
+        $this->assertStringContainsString('<p class="error" role="alert">Invio non riuscito', $r->body);
         $this->assertStringNotContainsString('Could not authenticate', $r->body);
+    }
+
+    public function test_google_credentials_can_be_removed(): void
+    {
+        $this->loginAdmin(Role::Installer);
+        $this->assertStringContainsString('name="google_remove"', $this->request('GET', '/admin/tecnico')->body);
+
+        $r = $this->request('POST', '/admin/tecnico', $this->formData(['google_remove' => '1']));
+
+        $this->assertSame(302, $r->status, $r->body);
+        $c = $this->savedConfig();
+        $this->assertSame('', $c->get('google.client_id'));
+        $this->assertSame('', $c->get('google.client_secret'));
+    }
+
+    public function test_tech_logo_upload_and_base_path(): void
+    {
+        $this->rebuildApp(['salon_name' => 'Salone Rosa'], [], '/sub/index.php', [
+            'smtp' => ['host' => 'smtp.hostinger.com', 'port' => 465, 'secure' => 'ssl', 'user' => 'info@salone.test', 'pass' => 'smtp-segreto-1', 'from_email' => 'info@salone.test', 'from_name' => 'Salone Rosa'],
+        ]);
+        $this->app()->useMailerFactory(fn (array $smtp) => $this->mailer());
+        $this->app()->useUploads(new \App\Support\Uploads($this->dataDir() . '/uploads', static fn (string $f, string $t): bool => rename($f, $t)));
+        $this->loginAdmin(Role::Installer);
+        $page = $this->request('GET', '/admin/tecnico')->body;
+        $this->assertStringContainsString('action="/sub/admin/tecnico"', $page);
+
+        $png = tempnam(sys_get_temp_dir(), 'upl');
+        file_put_contents($png, base64_decode(\Tests\Unit\Support\UploadsTest::PNG));
+        $r = $this->request('POST', '/admin/tecnico', $this->formData(['google_client_id' => '']), [], ['logo' => ['name' => 'l.png', 'type' => 'image/png', 'tmp_name' => $png, 'error' => UPLOAD_ERR_OK, 'size' => filesize($png)]]);
+        $this->assertSame(302, $r->status, $r->body);
+        $this->assertSame('/sub/admin/tecnico', $r->headers['Location']);
+        $logo = (string) $this->savedConfig()->get('branding.logo');
+        $this->assertFileExists($this->dataDir() . '/uploads/' . $logo);
     }
 
     private const PENDING_BANNER = 'Aggiornamento del database in sospeso';

@@ -143,6 +143,30 @@ final class InstallTest extends DbTestCase
         ];
     }
 
+    private function useRenamingUploads(): void
+    {
+        $this->app->useUploads(new \App\Support\Uploads($this->dataDir . '/uploads', static fn (string $f, string $t): bool => rename($f, $t)));
+    }
+
+    private function pngUpload(): array
+    {
+        $path = tempnam(sys_get_temp_dir(), 'upl');
+        file_put_contents($path, base64_decode(\Tests\Unit\Support\UploadsTest::PNG));
+
+        return ['name' => 'logo.png', 'type' => 'image/png', 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => filesize($path)];
+    }
+
+    /** Passi 1–6 con i dati di prova: resta da fare il 7. */
+    private function upToSummary(): void
+    {
+        $this->passRequirements();
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+        $this->assertNextStep($this->post($this->salonData()), 5);
+        $this->assertNextStep($this->post($this->smtpData()), 6);
+        $this->assertNextStep($this->post(['step' => '6', 'google_client_id' => '', 'google_client_secret' => '']), 7);
+    }
+
     private function assertNextStep(Response $r, int $step): void
     {
         $this->assertSame(302, $r->status, $r->body);
@@ -356,6 +380,100 @@ final class InstallTest extends DbTestCase
         $this->assertStringContainsString('Nel database ci sono già account', $r->body);
         $this->assertFileDoesNotExist($this->dataDir . '/config.php');
         $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'));
+    }
+
+    public function test_passwords_are_kept_in_the_session_only_as_hashes(): void
+    {
+        $this->passRequirements();
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+
+        $accounts = $this->session->get('install')['accounts'];
+        $this->assertArrayNotHasKey('installer_password', $accounts);
+        $this->assertArrayNotHasKey('owner_password', $accounts);
+        $this->assertStringNotContainsString('password-tecnico-1', serialize($this->session->get('install')));
+        $this->assertTrue(password_verify('password-tecnico-1', $accounts['installer_password_hash']));
+        $this->assertTrue(password_verify('password-titolare-1', $accounts['owner_password_hash']));
+
+        $this->assertNextStep($this->post($this->salonData()), 5);
+        $this->assertNextStep($this->post($this->smtpData()), 6);
+        $this->assertNextStep($this->post(['step' => '6', 'google_client_id' => '', 'google_client_secret' => '']), 7);
+        $this->assertSame(302, $this->post(['step' => '7'])->status);
+        $hash = (string) self::$db->value("SELECT password_hash FROM admin_users WHERE role = 'owner'");
+        $this->assertTrue(password_verify('password-titolare-1', $hash));
+    }
+
+    public function test_complete_does_not_overwrite_a_config_written_meanwhile(): void
+    {
+        $this->upToSummary();
+        // Un'altra installazione (altra scheda) ha appena finito.
+        file_put_contents($this->dataDir . '/config.php', "<?php return ['altra' => true];\n");
+
+        $r = $this->post(['step' => '7']);
+
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('installazione è già stata completata', $r->body);
+        $this->assertSame("<?php return ['altra' => true];\n", file_get_contents($this->dataDir . '/config.php'));
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'), 'account annullati con la transazione');
+    }
+
+    public function test_logo_upload_is_previewed_during_the_wizard_and_saved(): void
+    {
+        $this->useRenamingUploads();
+        $this->passRequirements();
+        $this->assertNextStep($this->post($this->dbData()), 3);
+        $this->assertNextStep($this->post($this->accountsData()), 4);
+        $this->assertNextStep($this->post($this->salonData(), ['logo' => $this->pngUpload()]), 5);
+
+        $logo = $this->session->get('install')['logo'];
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.png$/', $logo);
+        $page = $this->get('/install', ['passo' => '4']);
+        $this->assertStringContainsString('src="/install/logo"', $page->body);
+        $preview = $this->get('/install/logo');
+        $this->assertSame(200, $preview->status);
+        $this->assertSame('image/png', $preview->headers['Content-Type']);
+        $this->assertSame(base64_decode(\Tests\Unit\Support\UploadsTest::PNG), $preview->body);
+
+        $this->assertNextStep($this->post($this->smtpData()), 6);
+        $this->assertNextStep($this->post(['step' => '6', 'google_client_id' => '', 'google_client_secret' => '']), 7);
+        $this->assertSame(302, $this->post(['step' => '7'])->status);
+        $this->assertSame($logo, InstallConfig::load($this->dataDir . '/config.php')->get('branding.logo'));
+
+        $this->app = $this->installedApp();
+        $this->assertSame(404, $this->get('/install/logo')->status);
+        $this->assertSame(200, $this->get('/media/' . $logo)->status);
+    }
+
+    public function test_logo_preview_is_404_without_a_logo(): void
+    {
+        $this->assertSame(404, $this->get('/install/logo')->status);
+    }
+
+    public function test_wizard_uses_a_non_empty_base_path(): void
+    {
+        $_SERVER['SCRIPT_NAME'] = '/sub/index.php';
+        try {
+            $this->app = $this->notInstalledApp();
+        } finally {
+            unset($_SERVER['SCRIPT_NAME']);
+        }
+        $r = $this->get('/');
+        $this->assertSame('/sub/install', $r->headers['Location']);
+        $page = $this->get();
+        $this->assertStringContainsString('action="/sub/install"', $page->body);
+        $this->assertStringContainsString('href="/sub/assets/css/admin.css"', $page->body);
+        $r = $this->post(['step' => '1']);
+        $this->assertSame('/sub/install', $r->headers['Location']);
+    }
+
+    public function test_any_install_path_is_404_once_installed(): void
+    {
+        $this->app = $this->installedApp();
+        foreach (['GET', 'POST'] as $method) {
+            foreach (['/install/qualcosa', '/install/logo', '/install/rewrite-check'] as $path) {
+                $this->assertSame(404, $this->app->handle(new Request($method, $path, [], ['_csrf' => 'x']))->status, "$method $path");
+            }
+        }
     }
 
     private static function removeTree(string $dir): void

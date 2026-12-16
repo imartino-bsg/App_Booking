@@ -109,6 +109,35 @@ final class InstallConfig
         }
     }
 
+    /**
+     * Come write(), ma solo se il file non esiste ancora: il nome viene riservato con una creazione esclusiva
+     * (fopen 'x', atomica anche tra due richieste parallele) e poi sostituito dal file completo.
+     * @param array<string,mixed> $data
+     * @throws ConfigExists se il file c'è già (non viene toccato)
+     */
+    public static function writeNew(string $path, array $data): void
+    {
+        $oldUmask = umask(0137);
+        try {
+            $reserved = @fopen($path, 'x');
+        } finally {
+            umask($oldUmask);
+        }
+        if ($reserved === false) {
+            if (file_exists($path)) {
+                throw new ConfigExists("Il file {$path} esiste già.");
+            }
+            throw new RuntimeException(self::failure($path, 'file non creato'));
+        }
+        fclose($reserved);
+        try {
+            self::write($path, $data);
+        } catch (\Throwable $e) {
+            @unlink($path); // vuoto, riservato da noi
+            throw $e;
+        }
+    }
+
     private static function failure(string $path, string $step): string
     {
         $php = error_get_last()['message'] ?? '';

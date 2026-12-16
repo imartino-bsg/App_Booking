@@ -77,18 +77,29 @@ final class RequirementsChecker
      * Richiesta GET con timeout breve: true solo se la risposta diretta è 200 con corpo "ok".
      * Solo http/https e nessun reindirizzamento seguito: la sonda non deve poter essere portata altrove.
      */
-    public static function probeUrl(string $url): bool
+    public static function probeUrl(string $url, ?string $connectTo = null): bool
     {
-        return function_exists('curl_init') ? self::probeWithCurl($url) : self::probeWithStream($url);
+        return function_exists('curl_init') ? self::probeWithCurl($url, $connectTo) : self::probeWithStream($url, $connectTo);
     }
 
-    public static function probeWithCurl(string $url): bool
+    /**
+     * @param ?string $connectTo indirizzo IP a cui collegarsi al posto di quello del nome nell'URL (SERVER_ADDR): il
+     *        nome viene dall'header Host del visitatore e resta solo come Host della richiesta, mai come destinazione
+     */
+    public static function probeWithCurl(string $url, ?string $connectTo = null): bool
     {
-        if (!self::isHttpUrl($url)) {
+        if (!self::isHttpUrl($url) || ($connectTo !== null && filter_var($connectTo, FILTER_VALIDATE_IP) === false)) {
             return false;
         }
         $ch = curl_init($url);
+        if ($connectTo !== null) {
+            $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+            $port = (int) (parse_url($url, PHP_URL_PORT) ?? ($scheme === 'https' ? 443 : 80));
+            $ip = str_contains($connectTo, ':') ? '[' . $connectTo . ']' : $connectTo;
+            curl_setopt($ch, CURLOPT_RESOLVE, [parse_url($url, PHP_URL_HOST) . ':' . $port . ':' . $ip]);
+        }
         curl_setopt_array($ch, [
+            CURLOPT_PROXY => '', // il sito chiama sé stesso: nessun proxy dell'ambiente
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
@@ -103,12 +114,23 @@ final class RequirementsChecker
         return $status === 200 && is_string($body) && trim($body) === 'ok';
     }
 
-    public static function probeWithStream(string $url): bool
+    /** @param ?string $connectTo come in probeWithCurl */
+    public static function probeWithStream(string $url, ?string $connectTo = null): bool
     {
-        if (!self::isHttpUrl($url)) {
+        if (!self::isHttpUrl($url) || ($connectTo !== null && filter_var($connectTo, FILTER_VALIDATE_IP) === false)) {
             return false;
         }
-        $context = stream_context_create(['http' => ['timeout' => self::TIMEOUT, 'follow_location' => 0, 'ignore_errors' => true]]);
+        $http = ['timeout' => self::TIMEOUT, 'follow_location' => 0, 'ignore_errors' => true];
+        $ssl = [];
+        if ($connectTo !== null) {
+            $host = (string) parse_url($url, PHP_URL_HOST);
+            $port = parse_url($url, PHP_URL_PORT);
+            $http['header'] = 'Host: ' . $host . ($port !== null ? ':' . $port : '');
+            $ssl = ['peer_name' => $host]; // il certificato resta verificato per il nome del sito
+            $ip = str_contains($connectTo, ':') ? '[' . $connectTo . ']' : $connectTo;
+            $url = (string) preg_replace('#^(https?://)[^/:]+#i', '${1}' . $ip, $url);
+        }
+        $context = stream_context_create(['http' => $http, 'ssl' => $ssl]);
         $body = @file_get_contents($url, false, $context);
         $headers = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? null);
         $statusLine = is_array($headers) ? (string) ($headers[0] ?? '') : '';

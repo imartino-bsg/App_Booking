@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Web;
 
+use App\Config\ConfigExists;
 use App\Config\InstallConfig;
 use App\Db\Database;
 use App\Db\Migrator;
@@ -41,6 +42,7 @@ final class InstallController
         1 => 'requirements', 2 => 'database', 3 => 'accounts', 4 => 'salon', 5 => 'email', 6 => 'google', 7 => 'summary',
     ];
     private const TEST_SUBJECT = 'Email di prova';
+    private const ALREADY_INSTALLED = "L'installazione è già stata completata (esiste data/config.php): accedi all'area riservata.";
 
     /**
      * @param Closure(array<string,mixed>):Mailer $mailerFactory mailer costruito dai valori SMTP del form
@@ -69,6 +71,20 @@ final class InstallController
         }
 
         return new Response(200, 'ok', ['Content-Type' => 'text/plain; charset=utf-8']);
+    }
+
+    /** Anteprima del logo caricato al passo 4: prima dell'installazione /media non è raggiungibile. */
+    public function logo(Request $r): Response
+    {
+        if ($this->config->isInstalled()) {
+            return self::notFound();
+        }
+        $logo = $this->state()['logo'] ?? null;
+        if (!is_string($logo) || $logo === '') {
+            return self::notFound();
+        }
+
+        return (new MediaController($this->dataDir . '/uploads'))->serve($r->withParams(['name' => $logo]));
     }
 
     public function page(Request $r): Response
@@ -200,7 +216,11 @@ final class InstallController
         if ($errors !== []) {
             return ['errors' => $errors, 'old' => $old];
         }
-        $state['accounts'] = $old + ['installer_password' => $passwords['installer'], 'owner_password' => $passwords['owner']];
+        // In sessione solo gli hash: la password in chiaro non resta salvata sul server fino al passo 7.
+        $state['accounts'] = $old + [
+            'installer_password_hash' => password_hash($passwords['installer'], PASSWORD_DEFAULT),
+            'owner_password_hash' => password_hash($passwords['owner'], PASSWORD_DEFAULT),
+        ];
 
         return null;
     }
@@ -286,8 +306,9 @@ final class InstallController
         } catch (PDOException $e) {
             return ['errors' => ['complete' => 'Connessione al database non riuscita: ' . $e->getMessage()]];
         }
-        if ((int) $db->value('SELECT COUNT(*) FROM admin_users') > 0) {
-            return ['errors' => ['complete' => "Nel database ci sono già account dell'area riservata: usa un database vuoto (torna al passo 2) oppure accedi con gli account esistenti."]];
+        $configPath = $this->dataDir . '/config.php';
+        if (file_exists($configPath)) {
+            return ['errors' => ['complete' => self::ALREADY_INSTALLED]];
         }
 
         $config = array_replace_recursive($this->config->all(), $state['salon'], [
@@ -300,15 +321,27 @@ final class InstallController
         $auth = ($this->adminAuthFactory)($db);
         $accounts = $state['accounts'];
         try {
-            $db->transaction(function () use ($auth, $accounts, $config): void {
-                $auth->createUser((string) $accounts['installer_email'], (string) $accounts['installer_password'], Role::Installer);
-                $auth->createUser((string) $accounts['owner_email'], (string) $accounts['owner_password'], Role::Owner);
-                InstallConfig::write($this->dataDir . '/config.php', $config);
+            // Conteggio, account e config nella stessa transazione; la config si scrive solo se non esiste ancora
+            // (scrittura esclusiva): di due installazioni finite insieme, la seconda annulla i suoi account.
+            $created = $db->transaction(function () use ($db, $auth, $accounts, $config, $configPath): bool {
+                if ((int) $db->value('SELECT COUNT(*) FROM admin_users') > 0) {
+                    return false;
+                }
+                $auth->createUserWithHash((string) $accounts['installer_email'], (string) $accounts['installer_password_hash'], Role::Installer);
+                $auth->createUserWithHash((string) $accounts['owner_email'], (string) $accounts['owner_password_hash'], Role::Owner);
+                InstallConfig::writeNew($configPath, $config);
+
+                return true;
             });
+        } catch (ConfigExists) {
+            return ['errors' => ['complete' => self::ALREADY_INSTALLED]];
         } catch (Throwable $e) {
             error_log('Installazione: ' . $e->getMessage());
 
             return ['errors' => ['complete' => 'Installazione non completata: controlla che la cartella data/ sia scrivibile e riprova.']];
+        }
+        if (!$created) {
+            return ['errors' => ['complete' => "Nel database ci sono già account dell'area riservata: usa un database vuoto (torna al passo 2) oppure accedi con gli account esistenti."]];
         }
 
         $this->session->remove(self::KEY);
@@ -344,7 +377,7 @@ final class InstallController
         };
         $data['hasSmtpPass'] = (string) ($state['smtp']['pass'] ?? '') !== '';
         $data['hasGoogleSecret'] = (string) ($state['google']['client_secret'] ?? '') !== '';
-        $data['logo'] = (string) ($state['logo'] ?? '');
+        $data['logoUrl'] = (string) ($state['logo'] ?? '') !== '' ? $this->basePath . '/install/logo' : '';
 
         $body = $this->view->render('install/wizard', [
             'step' => $step,

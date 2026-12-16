@@ -179,6 +179,24 @@ final class AdminAuth
     }
 
     /**
+     * Account con una password già trasformata in hash (procedura guidata: dal passo 3 la sessione tiene solo
+     * l'hash, mai la password).
+     * @throws InvalidArgumentException se il valore non è un hash di password_hash()
+     */
+    public function createUserWithHash(string $email, string $passwordHash, Role $r): int
+    {
+        if (password_get_info($passwordHash)['algo'] === null) {
+            throw new InvalidArgumentException('Hash della password non valido.');
+        }
+
+        return $this->db->insert('admin_users', [
+            'email' => self::normalize($email),
+            'password_hash' => $passwordHash,
+            'role' => $r->value,
+        ]);
+    }
+
+    /**
      * Email sconosciuta: nessun errore e nessuna email (non riveliamo quali account esistono). Finché il link già
      * inviato è valido (60 minuti) una nuova richiesta non manda nulla e non lo annulla: così nessuno può invalidare
      * di continuo i link del titolare. L'UPDATE condizionale vale anche per richieste parallele.

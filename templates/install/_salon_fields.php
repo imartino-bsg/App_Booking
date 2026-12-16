@@ -1,7 +1,7 @@
 <?php
 /**
  * Campi del salone, comuni a procedura guidata e sezione tecnica.
- * @var array<string,string> $values @var array<string,string> $errors @var string $logo
+ * @var array<string,string> $values @var array<string,string> $errors @var string $logoUrl anteprima del logo attuale ('' se non c'è)
  */
 $err = static fn (string $k): string => $errors[$k] ?? '';
 ?>
@@ -26,7 +26,7 @@ $err = static fn (string $k): string => $errors[$k] ?? '';
         <?php if ($m = $err('font')): ?><span class="error" role="alert"><?= $e($m) ?></span><?php endif; ?>
     </label>
     <label>Logo (JPG, PNG o WebP, massimo 5 MB; facoltativo)
-        <?php if ($logo !== ''): ?><img class="thumb" src="<?= $e(($basePath ?? '') . '/media/' . $logo) ?>" alt="" height="64"><?php endif; ?>
+        <?php if ($logoUrl !== ''): ?><img class="thumb" src="<?= $e($logoUrl) ?>" alt="" height="64"><?php endif; ?>
         <input type="file" name="logo" accept="image/jpeg,image/png,image/webp">
         <?php if ($m = $err('logo')): ?><span class="error" role="alert"><?= $e($m) ?></span><?php endif; ?>
     </label>

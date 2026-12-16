@@ -481,8 +481,19 @@ final class App
             return false;
         }
 
+        // Ci si collega all'indirizzo del server stesso (SERVER_ADDR, porta SERVER_PORT): l'header Host viene dal
+        // visitatore e serve solo come nome del sito. Senza SERVER_ADDR valido si usa il nome (come prima).
+        $addr = (string) ($_SERVER['SERVER_ADDR'] ?? '');
+        $port = (string) ($_SERVER['SERVER_PORT'] ?? '');
+        if (filter_var($addr, FILTER_VALIDATE_IP) === false || preg_match('/^\d{1,5}$/', $port) !== 1) {
+            $addr = null;
+        } else {
+            $host = preg_replace('/:\d+$/', '', $host) . ':' . $port;
+        }
+
         return RequirementsChecker::probeUrl(
-            (self::requestIsHttps() ? 'https' : 'http') . '://' . $host . $this->basePath . '/install/rewrite-check'
+            (self::requestIsHttps() ? 'https' : 'http') . '://' . $host . $this->basePath . '/install/rewrite-check',
+            $addr,
         );
     }
 
@@ -562,6 +573,7 @@ final class App
         $this->router->add('GET', '/install', fn (Request $r) => $install()->page($r));
         $this->router->add('POST', '/install', fn (Request $r) => $install()->submit($r));
         $this->router->add('GET', '/install/rewrite-check', fn (Request $r) => $install()->rewriteCheck($r));
+        $this->router->add('GET', '/install/logo', fn (Request $r) => $install()->logo($r));
 
         $auth = fn (): AdminAuthController => $this->service('adminAuthController', fn () => new AdminAuthController(
             $this->adminAuth(),
