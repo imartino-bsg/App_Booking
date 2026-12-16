@@ -6,6 +6,7 @@ namespace App\Auth;
 
 use App\Customers\Customer;
 use App\Customers\CustomerRepository;
+use App\Security\Csrf;
 use App\Security\Session;
 
 final class CustomerAuth
@@ -19,6 +20,7 @@ final class CustomerAuth
     public function login(Customer $c): void
     {
         $this->session->regenerate();
+        $this->session->remove(Csrf::SESSION_KEY); // nuovo token CSRF per la sessione autenticata
         $this->session->set(self::KEY, $c->id);
         $this->session->remove('pending_google');
     }

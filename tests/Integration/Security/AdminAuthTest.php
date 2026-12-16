@@ -6,8 +6,10 @@ namespace Tests\Integration\Security;
 
 use App\App;
 use App\Config\InstallConfig;
+use App\Db\Database;
 use App\Http\Request;
 use App\Security\AdminAuth;
+use App\Security\Csrf;
 use App\Security\Role;
 use App\Security\Session;
 use App\Security\TooManyAttempts;
@@ -16,6 +18,7 @@ use InvalidArgumentException;
 use Tests\Support\ArrayMailer;
 use Tests\Support\DbTestCase;
 use Tests\Support\FixedClock;
+use Tests\Support\RacingPdo;
 
 final class AdminAuthTest extends DbTestCase
 {
@@ -82,6 +85,63 @@ final class AdminAuthTest extends DbTestCase
             $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
         }
         $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
+    }
+
+    /**
+     * $n richieste di accesso ravvicinate: ognuna, dopo la sua prima query, lascia passare per intero la successiva
+     * (connessione e sessione proprie) prima di continuare, come richieste parallele sul server. Col vecchio codice
+     * (conteggio, poi verifica, poi registrazione dell'errore) tutte vedevano 4 errori e verificavano la password.
+     * @param list<string> $results 'rifiutato' (password verificata e sbagliata), 'entrato', 'bloccato'
+     */
+    private function parallelAttempts(int $n, string $password, array &$results): void
+    {
+        $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        if ($n > 1) {
+            $pdo->raceBeforeStatement(2, function () use ($n, $password, &$results): void {
+                $this->parallelAttempts($n - 1, $password, $results);
+            });
+        }
+        $auth = new AdminAuth(new Database($pdo), Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $this->config(), $this->clock);
+        try {
+            $results[] = $auth->attempt('t@x.it', $password, '1.2.3.4') === null ? 'rifiutato' : 'entrato';
+        } catch (TooManyAttempts) {
+            $results[] = 'bloccato';
+        }
+    }
+
+    public function test_parallel_attempts_cannot_go_past_five_failures(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        for ($i = 0; $i < 4; $i++) {
+            $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
+        }
+
+        $results = [];
+        $this->parallelAttempts(6, 'sbagliata', $results);
+        sort($results);
+
+        // Solo un tentativo arriva alla verifica della password (il quinto); gli altri sono bloccati.
+        $this->assertSame(['bloccato', 'bloccato', 'bloccato', 'bloccato', 'bloccato', 'rifiutato'], $results);
+        $this->assertSame(5, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+        $this->expectException(TooManyAttempts::class);
+        $this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4');
+    }
+
+    public function test_blocked_attempts_do_not_extend_the_lockout(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        for ($i = 0; $i < 5; $i++) {
+            $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
+        }
+        $this->clock->set('2026-12-15 10:10:00');
+        try {
+            $this->auth->attempt('t@x.it', 'sbagliata', '1.2.3.4');
+            $this->fail('atteso TooManyAttempts');
+        } catch (TooManyAttempts) {
+        }
+        $this->clock->set('2026-12-15 10:16:00');
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.2.3.4'));
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
     }
 
     public function test_lockout_expires_after_fifteen_minutes(): void
@@ -167,6 +227,60 @@ final class AdminAuthTest extends DbTestCase
         } catch (InvalidArgumentException) {
         }
         $this->assertTrue($this->auth->completeReset($m[1], 'nuovapassword1'));
+    }
+
+    public function test_completed_reset_closes_other_sessions_and_clears_failed_attempts(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $phone = $this->makeAuth(Session::forTesting());
+        $this->assertNotNull($this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1'));
+        $this->assertNotNull($phone->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1'));
+        $other = $this->makeAuth(Session::forTesting());
+        for ($i = 0; $i < 5; $i++) {
+            $other->attempt('t@x.it', 'sbagliata', '6.6.6.6');
+        }
+
+        $this->auth->startReset('t@x.it');
+        preg_match('~token=([0-9a-f]{64})~', $this->mailer->sent[0]['html'], $m);
+        $this->assertNotNull($this->auth->current(), 'la sola richiesta di reset non chiude nulla');
+        $this->assertTrue($this->auth->completeReset($m[1], 'nuovapassword1'));
+
+        $this->assertNull($this->auth->current());
+        $this->assertNull($phone->current());
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM login_attempts'));
+        $this->assertNotNull($phone->attempt('t@x.it', 'nuovapassword1', '1.1.1.1'));
+        $this->assertNotNull($phone->current());
+    }
+
+    public function test_reset_request_is_ignored_within_five_minutes_of_the_last(): void
+    {
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $this->auth->startReset('t@x.it');
+        preg_match('~token=([0-9a-f]{64})~', $this->mailer->sent[0]['html'], $m);
+
+        $this->clock->set('2026-12-15 10:04:59');
+        $this->auth->startReset('t@x.it');
+        $this->assertCount(1, $this->mailer->sent);
+        $this->assertTrue($this->auth->resetTokenValid($m[1]), 'il primo link resta valido');
+
+        $this->clock->set('2026-12-15 10:05:00');
+        $this->auth->startReset('t@x.it');
+        $this->assertCount(2, $this->mailer->sent);
+        $this->assertFalse($this->auth->resetTokenValid($m[1]), 'un nuovo link sostituisce il precedente');
+    }
+
+    public function test_csrf_token_rotates_on_successful_login_only(): void
+    {
+        $csrf = new Csrf($this->session);
+        $this->auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+        $before = $csrf->token();
+
+        $this->auth->attempt('t@x.it', 'sbagliata', '1.1.1.1');
+        $this->assertSame($before, $csrf->token(), 'dopo un errore il modulo resta valido');
+
+        $this->auth->attempt('t@x.it', 'passwordgiusta1', '1.1.1.1');
+        $this->assertFalse($csrf->check($before));
+        $this->assertNotSame($before, $csrf->token());
     }
 
     public function test_reset_for_unknown_email_sends_nothing(): void

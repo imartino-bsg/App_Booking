@@ -225,7 +225,7 @@ final class BookingFlowTest extends WebTestCase
         // fallisce con 1062 (chiave duplicata su google_sub) e il controller rilegge il cliente vincente.
         $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
         $winner = null;
-        $pdo->raceBeforeInsert('customers', function () use (&$winner): void {
+        $pdo->raceBefore('INSERT INTO `customers`', function () use (&$winner): void {
             $winner = $this->customer('Anna Bianchi', '+393331234567', 'g-1');
         });
         $this->app()->useCustomers(new CustomerRepository(new Database($pdo)));
@@ -242,7 +242,7 @@ final class BookingFlowTest extends WebTestCase
     public function test_phone_step_rethrows_other_database_errors(): void
     {
         $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
-        $pdo->raceBeforeInsert('customers', static function (): void {
+        $pdo->raceBefore('INSERT INTO `customers`', static function (): void {
             $e = new \PDOException('Deadlock simulato');
             $e->errorInfo = ['40001', 1213, 'Deadlock simulato'];
             throw $e;

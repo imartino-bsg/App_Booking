@@ -509,6 +509,7 @@ final class App
             $this->session(),
             $this->view,
             $this->branding(),
+            $this->afterResponse(),
             $this->basePath,
         ));
         $this->router->add('GET', '/admin/login', fn (Request $r) => $auth()->loginForm($r));

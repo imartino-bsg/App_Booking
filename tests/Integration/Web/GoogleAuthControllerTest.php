@@ -358,4 +358,17 @@ final class GoogleAuthControllerTest extends DbTestCase
         $this->expectException(\App\Auth\GoogleAuthError::class);
         (new FakeGoogleOAuth('https://x/cb'))->identityFromCode(base64_encode(json_encode(['email' => 'a@b.it', 'name' => ['x']])));
     }
+
+    public function test_customer_login_rotates_csrf_token(): void
+    {
+        $app = $this->fakeApp();
+        $sub = (new FakeGoogleOAuth('https://x/cb'))->identityFromCode(FakeGoogleOAuth::code('anna@x.it', 'Anna'))->sub;
+        (new \App\Customers\CustomerRepository(self::$db))->create(new Customer(null, 'Anna', 'anna@x.it', '+393331234567', $sub, null));
+        $before = $app->csrf()->token();
+        $state = $this->startLogin($app);
+        $app->handle(new Request('GET', '/auth/google/callback', ['fake' => '1', 'state' => $state, 'email' => 'anna@x.it', 'name' => 'Anna']));
+
+        $this->assertNotNull($app->customerAuth()->current());
+        $this->assertFalse($app->csrf()->check($before));
+    }
 }

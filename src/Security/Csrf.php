@@ -6,7 +6,8 @@ namespace App\Security;
 
 final class Csrf
 {
-    private const KEY = '_csrf';
+    /** Chiave in sessione: chi fa un accesso la toglie, così il token cambia con la sessione autenticata. */
+    public const SESSION_KEY = '_csrf';
 
     public function __construct(private readonly Session $session)
     {
@@ -14,10 +15,10 @@ final class Csrf
 
     public function token(): string
     {
-        $t = $this->session->get(self::KEY);
+        $t = $this->session->get(self::SESSION_KEY);
         if (!is_string($t) || $t === '') {
             $t = bin2hex(random_bytes(32));
-            $this->session->set(self::KEY, $t);
+            $this->session->set(self::SESSION_KEY, $t);
         }
 
         return $t;
@@ -28,7 +29,7 @@ final class Csrf
         if ($token === null || $token === '') {
             return false;
         }
-        $own = $this->session->get(self::KEY);
+        $own = $this->session->get(self::SESSION_KEY);
 
         return is_string($own) && $own !== '' && hash_equals($own, $token);
     }

@@ -10,6 +10,7 @@ use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Session;
 use App\Security\TooManyAttempts;
+use App\Support\AfterResponse;
 use App\Support\Branding;
 use App\View;
 use InvalidArgumentException;
@@ -23,6 +24,7 @@ final class AdminAuthController
         private readonly Session $session,
         private readonly View $view,
         private readonly Branding $branding,
+        private readonly AfterResponse $afterResponse,
         private readonly string $basePath,
     ) {
     }
@@ -83,12 +85,16 @@ final class AdminAuthController
         if (!$this->csrf->check($this->token($r))) {
             return $this->page('admin/password-reset', 'Password dimenticata', ['sent' => false, 'error' => 'Sessione scaduta. Riprova.'], 400);
         }
-        try {
-            $this->auth->startReset((string) ($r->body['email'] ?? ''));
-        } catch (Throwable $e) {
-            // Stessa risposta in ogni caso: non riveliamo se l'account esiste o se l'invio è fallito.
-            error_log('Reset password: ' . $e->getMessage());
-        }
+        // Ricerca dell'account, token ed email dopo l'invio della risposta: stessa pagina e stessi tempi per un
+        // account esistente o no, e per un invio riuscito o fallito.
+        $email = is_string($r->body['email'] ?? null) ? $r->body['email'] : '';
+        $this->afterResponse->defer(function () use ($email): void {
+            try {
+                $this->auth->startReset($email);
+            } catch (Throwable $e) {
+                error_log('Reset password: ' . $e->getMessage());
+            }
+        });
 
         return $this->page('admin/password-reset', 'Password dimenticata', ['sent' => true, 'error' => null]);
     }
