@@ -331,6 +331,38 @@ final class AdminAgendaTest extends WebTestCase
         $this->assertSame(404, $this->api('DELETE', '/admin/api/appointments/' . $id)->status);
     }
 
+    public function test_update_of_web_booking_ignores_contacts_and_flags_them_locked(): void
+    {
+        // U1: sulle prenotazioni online telefono ed email non si cambiano dall'agenda (nemmeno un valore non valido blocca).
+        $this->loginAdmin(Role::Owner);
+        $id = $this->insertAppointment(self::DAY . ' 10:00');
+        $manual = $this->insertAppointment(self::DAY . ' 15:00', source: 'manual', name: 'Bea');
+
+        $updated = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody([
+            'customerName' => 'Anna Rossi', 'phone' => 'abc', 'email' => '',
+        ])), 200);
+        $this->assertSame('+393331234567', $updated['phone']);
+        $this->assertSame('anna@example.com', $updated['email']);
+        $this->assertTrue($updated['contactsLocked']);
+
+        $day = $this->day();
+        $this->assertTrue($this->appointmentIn($day, $id)['contactsLocked']);
+        $this->assertFalse($this->appointmentIn($day, $manual)['contactsLocked']);
+    }
+
+    public function test_update_of_manual_appointment_with_empty_phone_clears_it(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $id = $this->insertAppointment(self::DAY . ' 10:00', source: 'manual');
+
+        $updated = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody([
+            'customerName' => 'Anna Rossi', 'phone' => '', 'email' => '',
+        ])), 200);
+        $this->assertNull($updated['phone']);
+        $this->assertNull($updated['email']);
+        $this->assertFalse($updated['contactsLocked']);
+    }
+
     public function test_update_overlap_returns_409(): void
     {
         $this->loginAdmin(Role::Owner);

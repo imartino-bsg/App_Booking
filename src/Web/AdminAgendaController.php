@@ -168,7 +168,12 @@ final class AdminAgendaController
         if ($id === null) {
             return self::notFound();
         }
-        $input = $this->input()->appointment($r->json());
+        $body = $r->json();
+        if ($this->appointments->findById($id)?->source === 'web') {
+            // U1: telefono ed email di una prenotazione online non si modificano (BookingService li ignora comunque).
+            unset($body['phone'], $body['email']);
+        }
+        $input = $this->input()->appointment($body);
         if ($input['errors'] !== []) {
             return self::invalid($input['errors']);
         }
@@ -306,6 +311,8 @@ final class AdminAgendaController
             'email' => $a->customerEmail,
             'services' => array_map(static fn (AppointmentService $s): array => ['id' => $s->serviceId, 'name' => $s->name], $a->services),
             'source' => $a->source,
+            // U1: contatti del cliente Google, in sola lettura nella scheda.
+            'contactsLocked' => $a->source === 'web',
             'notes' => $a->notes,
             'sendEmails' => $a->sendEmails,
             'whatsappUrl' => WhatsAppLink::reminder($a, $this->branding->salonName()),

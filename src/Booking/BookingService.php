@@ -147,10 +147,22 @@ final class BookingService
             $range = $this->assertNoConflict($m, $id, $force, $minutes);
 
             $name = trim($m->customerName) !== '' ? $m->customerName : $existing->customerName;
-            $phone = $prepared['phone'] ?? $existing->customerPhone;
-            $email = $this->emailOrNull($m) ?? $existing->customerEmail;
-            $customerId = $existing->customerId
-                ?? $this->customers->findOrCreateManual($name, $phone, $email)?->id;
+            if ($existing->source === 'web') {
+                // U1: i contatti di una prenotazione online sono del cliente Google, l'agenda non li cambia.
+                $phone = $existing->customerPhone;
+                $email = $existing->customerEmail;
+                $customerId = $existing->customerId;
+            } else {
+                // U1: su un appuntamento manuale vale ciò che c'è nella scheda, anche vuoto; la scheda cliente segue.
+                $phone = $prepared['phone'];
+                $email = $this->emailOrNull($m);
+                $customerId = $existing->customerId;
+                if ($customerId !== null) {
+                    $this->customers->updateContacts($customerId, $phone, $email);
+                } else {
+                    $customerId = $this->customers->findOrCreateManual($name, $phone, $email)?->id;
+                }
+            }
 
             $this->appointments->update(
                 $id,

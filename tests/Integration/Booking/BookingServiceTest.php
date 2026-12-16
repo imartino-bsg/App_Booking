@@ -402,16 +402,60 @@ final class BookingServiceTest extends DbTestCase
         $this->assertSame('anna@example.com', $this->spy->calls[0][1]->customerEmail);
     }
 
-    public function test_salon_update_uses_new_contacts_when_given(): void
+    public function test_salon_update_of_web_booking_ignores_incoming_contacts(): void
     {
+        // U1: telefono ed email di una prenotazione online sono del cliente Google, l'agenda non li cambia.
         $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
         $m = new ManualAppointment($this->giulia, [$this->taglio], $this->dt('2026-12-16 10:00'), null, 'Anna B.', '3339998888', 'nuova@example.com', false, null);
         $u = $this->svc->updateBySalon($a->id, $m, false);
         $this->assertSame($this->cliente->id, $u->customerId);
-        $this->assertSame('+393339998888', $u->customerPhone);
-        $this->assertSame('nuova@example.com', $u->customerEmail);
+        $this->assertSame('+393331234567', $u->customerPhone);
+        $this->assertSame('anna@example.com', $u->customerEmail);
         $this->assertSame('Anna B.', $u->customerName);
         $this->assertFalse($u->sendEmails);
+        $card = $this->customers->findById($this->cliente->id);
+        $this->assertSame(['+393331234567', 'anna@example.com'], [$card->phone, $card->email]);
+    }
+
+    public function test_salon_update_of_manual_appointment_propagates_new_contacts_to_the_customer_card(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', phone: '333 111 2222', email: 'vecchia@example.com'), false);
+        $m = $this->manual($this->giulia, '2026-12-16 10:00', name: 'Sig.ra Rossi', phone: '333 999 8888', email: 'nuova@example.com');
+        $u = $this->svc->updateBySalon($a->id, $m, false);
+
+        $this->assertSame(['+393339998888', 'nuova@example.com'], [$u->customerPhone, $u->customerEmail]);
+        $this->assertSame($a->customerId, $u->customerId);
+        $card = $this->customers->findById($a->customerId);
+        $this->assertSame(['+393339998888', 'nuova@example.com'], [$card->phone, $card->email]);
+    }
+
+    public function test_salon_update_of_manual_appointment_with_empty_contacts_clears_them_everywhere(): void
+    {
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', phone: '333 111 2222', email: 'vecchia@example.com'), false);
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', phone: null, email: null), false);
+
+        $this->assertNull($u->customerPhone);
+        $this->assertNull($u->customerEmail);
+        $this->assertSame($a->customerId, $u->customerId, 'il collegamento alla scheda resta');
+        $card = $this->customers->findById($a->customerId);
+        $this->assertSame([null, null], [$card->phone, $card->email]);
+    }
+
+    public function test_salon_update_of_manual_appointment_never_clears_a_google_customer_card(): void
+    {
+        // Appuntamento manuale collegato per telefono al cliente Google: i vuoti valgono per l'appuntamento,
+        // non per la scheda di chi accede con Google; i valori nuovi invece arrivano anche alla scheda.
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', phone: '333 123 4567'), false);
+        $this->assertSame($this->cliente->id, $a->customerId);
+
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', phone: null, email: null), false);
+        $this->assertSame([null, null], [$u->customerPhone, $u->customerEmail]);
+        $card = $this->customers->findById($this->cliente->id);
+        $this->assertSame(['+393331234567', 'anna@example.com'], [$card->phone, $card->email]);
+
+        $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', email: 'anna.nuova@example.com'), false);
+        $this->assertSame('anna.nuova@example.com', $this->customers->findById($this->cliente->id)->email);
+        $this->assertSame('+393331234567', $this->customers->findById($this->cliente->id)->phone);
     }
 
     public function test_salon_move_keeps_historical_snapshot_and_duration(): void
