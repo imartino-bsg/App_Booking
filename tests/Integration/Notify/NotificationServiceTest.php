@@ -30,10 +30,12 @@ final class NotificationServiceTest extends DbTestCase
     private NotificationService $svc;
     private Settings $settings;
     private string $cfgPath;
+    private string|false $oldErrorLog = false;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->oldErrorLog = ini_set('error_log', '/dev/null'); // i canali che non possono inviare finiscono nel registro
         $this->cfgPath = sys_get_temp_dir() . '/ncfg_' . bin2hex(random_bytes(5)) . '.php';
         InstallConfig::write($this->cfgPath, [
             'app' => ['base_url' => 'https://salonegiulia.it', 'timezone' => 'Europe/Rome'],
@@ -50,6 +52,7 @@ final class NotificationServiceTest extends DbTestCase
 
     protected function tearDown(): void
     {
+        ini_set('error_log', (string) $this->oldErrorLog);
         @unlink($this->cfgPath);
     }
 
@@ -57,7 +60,7 @@ final class NotificationServiceTest extends DbTestCase
     {
         $view = new View(__DIR__ . '/../../../templates');
         $factory = new MessageFactory($view, $config, $this->settings, new IcsGenerator(), new FixedClock('2026-12-15 18:00'));
-        return new NotificationService($channels, $factory, new NotificationLog(self::$db));
+        return new NotificationService($channels, $factory, new NotificationLog(self::$db, new FixedClock('2026-12-15 18:07:09'), ['smtp-utente', 'P4ss!segreta']));
     }
 
     public function test_confirmation_mail_to_customer_with_ics(): void
@@ -195,5 +198,48 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertCount(1, $this->mailer->sent);
         $this->assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM notification_log WHERE channel = 'bad' AND status = 'failed'"));
         $this->assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM notification_log WHERE channel = 'never'"));
+    }
+
+    public function test_log_time_comes_from_the_injected_clock(): void
+    {
+        $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        $this->assertSame('2026-12-15 18:07:09', self::$db->value('SELECT created_at FROM notification_log'));
+    }
+
+    public function test_saved_smtp_error_is_one_line_short_and_without_credentials(): void
+    {
+        $this->mailer->failWith(new RuntimeException(
+            "SMTP Error: Could not authenticate.\r\nSMTP server error: 535 user smtp-utente pass P4ss!segreta rejected\n" . str_repeat('x', 400)
+        ));
+        $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        $error = (string) self::$db->value('SELECT error FROM notification_log');
+
+        $this->assertStringStartsWith('SMTP Error: Could not authenticate. SMTP server error: 535 user *** pass *** rejected x', $error);
+        $this->assertStringNotContainsString("\n", $error);
+        $this->assertStringNotContainsString("\r", $error);
+        $this->assertLessThanOrEqual(255, mb_strlen($error));
+        $this->assertStringNotContainsString('smtp-utente', $error);
+        $this->assertStringNotContainsString('P4ss!segreta', $error);
+    }
+
+    public function test_channel_that_cannot_send_is_reported_in_the_error_log(): void
+    {
+        $never = new class implements NotificationChannel {
+            public function name(): string { return 'never'; }
+            public function canSend(Recipient $r): bool { return false; }
+            public function send(Message $m): void { throw new RuntimeException('no'); }
+        };
+        $log = sys_get_temp_dir() . '/nlog_' . bin2hex(random_bytes(5)) . '.log';
+        ini_set('error_log', $log);
+        try {
+            $this->service(InstallConfig::load($this->cfgPath), [$never])->notify(Kind::BookingConfirmed, AppointmentFactory::make(id: 42));
+            $written = (string) @file_get_contents($log);
+        } finally {
+            ini_set('error_log', '/dev/null');
+            @unlink($log);
+        }
+        $this->assertStringContainsString('booking_confirmed', $written);
+        $this->assertStringContainsString('appuntamento 42', $written);
+        $this->assertStringContainsString('never', $written);
     }
 }

@@ -46,7 +46,7 @@ final class ReminderSchedulerTest extends DbTestCase
             new IcsGenerator(),
             new FixedClock('2026-12-16 10:00')
         );
-        $notifier = new NotificationService([new EmailChannel($this->mailer)], $factory, new NotificationLog(self::$db));
+        $notifier = new NotificationService([new EmailChannel($this->mailer)], $factory, new NotificationLog(self::$db, new FixedClock('2026-12-15 18:00')));
         $this->appointments = new AppointmentRepository(self::$db);
         $this->scheduler = new ReminderScheduler($this->appointments, $notifier, $settings);
         $this->operatorId = self::$db->insert('operators', ['name' => 'Giulia']);

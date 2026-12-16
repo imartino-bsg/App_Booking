@@ -41,6 +41,13 @@ final class NotificationService implements Notifier
     {
         try {
             if (!$channel->canSend($message->to)) {
+                error_log(sprintf(
+                    'Notifica %s per l\'appuntamento %d non inviata: destinatario senza recapito per il canale %s.',
+                    $kind->value,
+                    $a->id,
+                    $channel->name()
+                ));
+
                 return;
             }
             $dedupe = !in_array($kind, self::REPEATABLE, true);

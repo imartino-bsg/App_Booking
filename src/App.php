@@ -307,7 +307,10 @@ final class App
         return $this->service('notifier', fn () => new NotificationService(
             [new EmailChannel($this->mailer())],
             new MessageFactory($this->view, $this->config, $this->settings(), new IcsGenerator(), $this->clock()),
-            new NotificationLog($this->db()),
+            new NotificationLog($this->db(), $this->clock(), array_values(array_filter([
+                (string) $this->config->get('smtp.user', ''),
+                (string) $this->config->get('smtp.pass', ''),
+            ], static fn (string $v): bool => $v !== ''))),
         ));
     }
 
