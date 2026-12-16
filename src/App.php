@@ -23,6 +23,7 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Http\Router;
 use App\Install\RequirementsChecker;
+use App\Notify\DeferredNotifier;
 use App\Notify\EmailChannel;
 use App\Notify\Mailer;
 use App\Notify\IcsGenerator;
@@ -39,6 +40,7 @@ use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Security\Role;
 use App\Security\Session;
+use App\Support\AfterResponse;
 use App\Support\Branding;
 use App\Web\AccountController;
 use App\Web\AdminAgendaController;
@@ -212,10 +214,19 @@ final class App
         $this->services['mailer'] = $m;
     }
 
-    /** Sostituisce il notificatore (test, con SpyNotifier); da chiamare prima di usare BookingService e agenda. */
+    /**
+     * Sostituisce il notificatore che invia davvero (test, con SpyNotifier); le notifiche della richiesta passano
+     * comunque dalla coda del dopo-risposta. Da chiamare prima di usare BookingService e agenda.
+     */
     public function useNotifier(Notifier $n): void
     {
-        $this->services['notifier'] = $n;
+        $this->services['notificationService'] = $n;
+    }
+
+    /** Coda del lavoro da fare dopo l'invio della risposta (email); la svuota index.php, o chi usa l'app da CLI. */
+    public function afterResponse(): AfterResponse
+    {
+        return $this->service('afterResponse', fn () => new AfterResponse());
     }
 
     /** Rilascia il lock di sessione prima dell'invio della risposta; no-op se non è mai stata usata. */
@@ -302,9 +313,16 @@ final class App
         });
     }
 
+    /** Notifiche della richiesta: accodate e inviate dopo la risposta (vedi afterResponse()). */
     public function notifier(): Notifier
     {
-        return $this->service('notifier', fn () => new NotificationService(
+        return $this->service('notifier', fn () => new DeferredNotifier($this->notificationService(), $this->afterResponse()));
+    }
+
+    /** Invio immediato: per i promemoria, che girano già dopo la risposta (pseudo-cron) o da CLI. */
+    public function notificationService(): Notifier
+    {
+        return $this->service('notificationService', fn () => new NotificationService(
             [new EmailChannel($this->mailer())],
             new MessageFactory($this->view, $this->config, $this->settings(), new IcsGenerator(), $this->clock()),
             new NotificationLog($this->db(), $this->clock(), array_values(array_filter([
@@ -362,7 +380,7 @@ final class App
     {
         return $this->service('reminderScheduler', fn () => new ReminderScheduler(
             $this->appointments(),
-            $this->notifier(),
+            $this->notificationService(),
             $this->settings(),
         ));
     }

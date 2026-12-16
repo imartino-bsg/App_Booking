@@ -19,6 +19,7 @@ try {
         exit(1);
     }
     $sent = $app->pseudoCron()->runNow($app->clock()->now());
+    $app->afterResponse()->run(); // da CLI non c'è risposta da aspettare: eventuali email accodate partono subito
     if ($sent === null) {
         throw new RuntimeException('file di lock non utilizzabile');
     }

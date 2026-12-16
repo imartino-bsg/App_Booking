@@ -38,22 +38,32 @@ try {
     $installed = false; // dopo un errore niente pseudo-cron
 }
 
-// Il visitatore deve avere la pagina subito: chiudiamo la connessione prima del pseudo-cron.
+// Il visitatore deve avere la pagina subito: chiudiamo la connessione prima delle email accodate e del pseudo-cron.
+// Le email partono anche dopo un errore: la prenotazione che le ha accodate può essere già salvata.
+$deferred = $app !== null && $app->afterResponse()->pending() > 0;
+$background = $installed || $deferred;
 $delivery = App\Http\Delivery::fromEnvironment();
-if ($installed) {
+if ($background) {
     ignore_user_abort(true);
     $response = $delivery->prepare($response, $method);
 }
 $response->send();
 
-if ($installed && $app !== null) {
+if ($background && $app !== null) {
     try {
         $delivery->finish();
-        // Il limite di tempo dell'hosting (spesso 30 s) vale anche dopo la risposta: i promemoria via SMTP ne
+        // Il limite di tempo dell'hosting (spesso 30 s) vale anche dopo la risposta: email e promemoria via SMTP ne
         // chiedono di più. Alcuni hosting disabilitano set_time_limit: in quel caso resta il limite del server.
         @set_time_limit(120);
-        $app->pseudoCron()->maybeRun($app->clock()->now());
+        $app->afterResponse()->run();
     } catch (Throwable $e) {
-        error_log('Pseudo-cron: ' . $e->getMessage());
+        error_log('Dopo la risposta: ' . $e->getMessage());
+    }
+    if ($installed) {
+        try {
+            $app->pseudoCron()->maybeRun($app->clock()->now());
+        } catch (Throwable $e) {
+            error_log('Pseudo-cron: ' . $e->getMessage());
+        }
     }
 }

@@ -93,8 +93,9 @@ abstract class WebTestCase extends DbTestCase
      * @param array<string,mixed> $data query (GET) o corpo del form (altri metodi)
      * @param array<string,string> $headers
      * @param array<string,mixed> $files come $_FILES (form multipart)
+     * @param bool $runDeferred svuota la coda del dopo-risposta (email) come index.php; false per guardarla
      */
-    protected function request(string $method, string $path, array $data = [], array $headers = [], array $files = []): Response
+    protected function request(string $method, string $path, array $data = [], array $headers = [], array $files = [], bool $runDeferred = true): Response
     {
         $method = strtoupper($method);
         $query = [];
@@ -114,8 +115,12 @@ abstract class WebTestCase extends DbTestCase
         try {
             return $this->app->handle(new Request($method, $route, $query, $body, $files, $headers, '127.0.0.1', [], $raw));
         } finally {
-            // Come in produzione: a fine richiesta la sessione si chiude, la richiesta successiva la trova aperta.
+            // Come in produzione: a fine richiesta la sessione si chiude, la richiesta successiva la trova aperta;
+            // dopo la risposta partono le email accodate.
             $this->app->closeSession();
+            if ($runDeferred) {
+                $this->app->afterResponse()->run();
+            }
             $this->session->reopen();
         }
     }
