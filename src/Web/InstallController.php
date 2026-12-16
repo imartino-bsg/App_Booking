@@ -42,6 +42,9 @@ final class InstallController
         1 => 'requirements', 2 => 'database', 3 => 'accounts', 4 => 'salon', 5 => 'email', 6 => 'google', 7 => 'summary',
     ];
     private const TEST_SUBJECT = 'Email di prova';
+    /** Attesa massima del lock dell'ultimo passo: un doppio invio aspetta che il primo finisca (pochi istanti). */
+    public const LOCK_WAIT_SECONDS = 5;
+    private const IN_PROGRESS = "Installazione già in corso o completata in un'altra scheda: attendi qualche secondo e ricarica la pagina.";
     private const ALREADY_INSTALLED = "L'installazione è già stata completata (esiste data/config.php): accedi all'area riservata.";
 
     /**
@@ -60,6 +63,7 @@ final class InstallController
         private readonly string $dataDir,
         private readonly Uploads $uploads,
         private readonly string $basePath,
+        private readonly int $lockWait = self::LOCK_WAIT_SECONDS,
     ) {
     }
 
@@ -309,9 +313,61 @@ final class InstallController
         } catch (PDOException $e) {
             return ['errors' => ['complete' => 'Connessione al database non riuscita: ' . $e->getMessage()]];
         }
+        // Due invii insieme (doppio clic, due schede) vanno in fila: il secondo trova la config già scritta.
+        $lock = self::lockName($this->dataDir);
+        try {
+            $locked = (int) $db->value('SELECT GET_LOCK(?, ?)', [$lock, $this->lockWait]) === 1;
+        } catch (Throwable $e) {
+            error_log('Installazione: lock non ottenuto: ' . $e->getMessage());
+            $locked = false;
+        }
+        if (!$locked) {
+            return ['errors' => ['complete' => self::IN_PROGRESS]];
+        }
+        try {
+            return $this->completeLocked($state, $db);
+        } finally {
+            try {
+                $db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+            } catch (Throwable $e) {
+                error_log('Installazione: rilascio del lock non riuscito: ' . $e->getMessage());
+            }
+        }
+    }
+
+    /** Nome del lock dell'ultimo passo, legato alla cartella dati del sito (più siti possono usare lo stesso MySQL). */
+    public static function lockName(string $dataDir): string
+    {
+        return 'install:' . sha1(realpath($dataDir) ?: $dataDir); // 8 + 40 caratteri, entro i 64 di MySQL 5.7
+    }
+
+    /**
+     * Stessa regola di App, index.php e cron: installato vuol dire una config con db.dsn. Un file che non si riesce
+     * a leggere (errore di sintassi) vale come installato: meglio non sovrascriverlo.
+     */
+    private static function configInstalled(string $path): bool
+    {
+        try {
+            return InstallConfig::load($path)->isInstalled();
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $state
+     * @return array<string,mixed>|Response
+     */
+    private function completeLocked(array $state, Database $db): array|Response
+    {
         $configPath = $this->dataDir . '/config.php';
-        if (file_exists($configPath)) {
+        if (self::configInstalled($configPath)) {
             return ['errors' => ['complete' => self::ALREADY_INSTALLED]];
+        }
+        // Una config che non vale come installazione (vuota perché un'installazione si è interrotta dopo aver
+        // riservato il nome, non un array, senza database) si sostituisce: i suoi valori sono già in $this->config.
+        if (file_exists($configPath) && !@unlink($configPath)) {
+            return ['errors' => ['complete' => 'Il file data/config.php non è valido e non si riesce a sostituire: eliminalo dal file manager o via FTP e riprova.']];
         }
 
         $config = array_replace_recursive($this->config->all(), $state['salon'], [
@@ -338,6 +394,13 @@ final class InstallController
             });
         } catch (ConfigExists) {
             return ['errors' => ['complete' => self::ALREADY_INSTALLED]];
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000') { // email già presente: un'altra richiesta ha appena creato gli account
+                return ['errors' => ['complete' => self::IN_PROGRESS]];
+            }
+            error_log('Installazione: ' . $e->getMessage());
+
+            return ['errors' => ['complete' => 'Installazione non completata: controlla che la cartella data/ sia scrivibile e riprova.']];
         } catch (Throwable $e) {
             error_log('Installazione: ' . $e->getMessage());
 

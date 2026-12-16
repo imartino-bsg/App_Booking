@@ -11,6 +11,7 @@ use App\Http\Response;
 use App\Install\RequirementsChecker;
 use App\Security\Role;
 use App\Security\Session;
+use App\Web\InstallController;
 use Tests\Support\ArrayMailer;
 use Tests\Support\DbTestCase;
 
@@ -407,14 +408,67 @@ final class InstallTest extends DbTestCase
     {
         $this->upToSummary();
         // Un'altra installazione (altra scheda) ha appena finito.
-        file_put_contents($this->dataDir . '/config.php', "<?php return ['altra' => true];\n");
+        $other = "<?php return ['db' => ['dsn' => 'mysql:host=altro;dbname=altro']];\n";
+        file_put_contents($this->dataDir . '/config.php', $other);
 
         $r = $this->post(['step' => '7']);
 
         $this->assertSame(422, $r->status);
         $this->assertStringContainsString('installazione è già stata completata', $r->body);
-        $this->assertSame("<?php return ['altra' => true];\n", file_get_contents($this->dataDir . '/config.php'));
+        $this->assertSame($other, file_get_contents($this->dataDir . '/config.php'));
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'), 'account annullati con la transazione');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notInstalledConfigs(): array
+    {
+        return [
+            'file vuoto (installazione interrotta dopo la riserva del nome)' => [''],
+            'file che non restituisce un array' => ["<?php return 1;\n"],
+            'array senza database' => ["<?php return ['app' => ['env' => 'prod']];\n"],
+        ];
+    }
+
+    /**
+     * Una config che l'applicazione considera "non installata" (vuota, non un array, senza db.dsn) non blocca
+     * l'ultimo passo: la stessa regola di App, index.php e cron (InstallConfig::isInstalled).
+     * @dataProvider notInstalledConfigs
+     */
+    public function test_a_config_that_counts_as_not_installed_does_not_block_completion(string $content): void
+    {
+        $this->upToSummary();
+        file_put_contents($this->dataDir . '/config.php', $content);
+        $this->assertFalse(InstallConfig::load($this->dataDir . '/config.php')->isInstalled());
+
+        $r = $this->post(['step' => '7']);
+
+        $this->assertSame(302, $r->status, $r->body);
+        $this->assertSame('/admin/login', $r->headers['Location']);
+        $this->assertTrue(InstallConfig::load($this->dataDir . '/config.php')->isInstalled());
+        $this->assertSame(2, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'));
+    }
+
+    /** Doppio invio dell'ultimo passo: le due richieste sono messe in fila con un lock MySQL legato alla cartella dati. */
+    public function test_complete_while_another_completion_holds_the_lock_gives_a_clear_message(): void
+    {
+        $this->upToSummary();
+        $this->app->useInstallLockWait(0);
+        $lock = InstallController::lockName($this->dataDir);
+        $this->assertLessThanOrEqual(64, strlen($lock));
+        $this->assertSame(1, (int) self::$db->value('SELECT GET_LOCK(?, 0)', [$lock]));
+        try {
+            $r = $this->post(['step' => '7']);
+        } finally {
+            self::$db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+        }
+
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('Installazione già in corso o completata', $r->body);
+        $this->assertFileDoesNotExist($this->dataDir . '/config.php');
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM admin_users'));
+
+        // Finita l'altra richiesta (lock libero) si può completare.
+        $this->assertSame(302, $this->post(['step' => '7'])->status);
     }
 
     public function test_logo_upload_is_previewed_during_the_wizard_and_saved(): void

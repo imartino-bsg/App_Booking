@@ -72,6 +72,7 @@ final class App
     private readonly string $basePath;
     /** @var list<string>|null migrazioni in sospeso, calcolate al massimo una volta per richiesta */
     private ?array $pendingMigrations = null;
+    private int $installLockWait = InstallController::LOCK_WAIT_SECONDS;
 
     public function __construct(
         private readonly InstallConfig $config,
@@ -242,6 +243,13 @@ final class App
      * Sostituisce le immagini caricate (test, con un passo di spostamento che accetta file non arrivati via HTTP).
      * I controller già costruiti vengono ricostruiti alla prossima richiesta.
      */
+    /** Attesa del lock dell'ultimo passo della procedura guidata (test: 0 per non aspettare). */
+    public function useInstallLockWait(int $seconds): void
+    {
+        $this->installLockWait = $seconds;
+        unset($this->services['installController']);
+    }
+
     public function useUploads(Uploads $u): void
     {
         foreach (array_keys($this->services) as $name) {
@@ -552,6 +560,7 @@ final class App
             $this->dataDir(),
             $this->uploads(),
             $this->basePath,
+            $this->installLockWait,
         ));
         $this->router->add('GET', '/install', fn (Request $r) => $install()->page($r));
         $this->router->add('POST', '/install', fn (Request $r) => $install()->submit($r));
