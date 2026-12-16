@@ -19,6 +19,8 @@ use Throwable;
 final class GoogleAuthController
 {
     private const DEFAULT_RETURN = '/account';
+    private const EXPIRED = 'Sessione scaduta. Ricarica la pagina e riprova.';
+    private const TO_HOME = 'Vai alla pagina iniziale';
 
     public function __construct(
         private readonly GoogleOAuthProvider $google,
@@ -29,11 +31,18 @@ final class GoogleAuthController
         private readonly View $view,
         private readonly Branding $branding,
         private readonly string $basePath,
+        private readonly string $baseUrl,
     ) {
     }
 
     public function start(Request $r): Response
     {
+        if (trim($this->baseUrl) === '') {
+            // Senza indirizzo assoluto Google rifiuterebbe il redirect_uri: meglio fermarsi qui e dirlo nel log.
+            error_log('Login Google non disponibile: app.base_url non configurato (serve l\'indirizzo completo del sito, es. https://www.salone.it).');
+
+            return $this->failure(500);
+        }
         $return = $r->query['return'] ?? '';
         $state = bin2hex(random_bytes(16));
         $this->session->set('google_state', $state);
@@ -51,6 +60,9 @@ final class GoogleAuthController
         }
 
         $fake = $this->google instanceof FakeGoogleOAuth && ($r->query['fake'] ?? null) === '1';
+        if ($fake && (!is_string($r->query['email'] ?? '') || !is_string($r->query['name'] ?? ''))) {
+            return $this->failure();
+        }
         if ($fake && !isset($r->query['email'])) {
             return $this->page('booking/fake-google', 'Accesso con Google (prova)', ['state' => $state]);
         }
@@ -60,11 +72,12 @@ final class GoogleAuthController
 
         try {
             if ($fake) {
-                $code = FakeGoogleOAuth::code((string) $r->query['email'], (string) ($r->query['name'] ?? ''));
+                $code = FakeGoogleOAuth::code($r->query['email'], $r->query['name'] ?? '');
             } else {
                 $code = $r->query['code'] ?? null;
                 if (isset($r->query['error']) || !is_string($code) || $code === '') {
-                    error_log('Login Google: ' . (is_string($r->query['error'] ?? null) ? $r->query['error'] : 'codice mancante'));
+                    $error = $r->query['error'] ?? null;
+                    error_log('Login Google: ' . (is_string($error) ? self::logSafe($error) : 'codice mancante'));
                     return $this->failure();
                 }
             }
@@ -99,9 +112,14 @@ final class GoogleAuthController
     public function logout(Request $r): Response
     {
         $t = $r->body['_csrf'] ?? null;
-        if ($this->csrf->check(is_string($t) ? $t : null)) {
-            $this->auth->logout();
+        if (!$this->csrf->check(is_string($t) ? $t : null)) {
+            return $this->page('errors/message', self::EXPIRED, [
+                'heading' => self::EXPIRED,
+                'linkText' => self::TO_HOME,
+                'linkHref' => $this->basePath . '/',
+            ], 400);
         }
+        $this->auth->logout();
 
         return Response::redirect($this->basePath . '/');
     }
@@ -117,9 +135,15 @@ final class GoogleAuthController
         return $path;
     }
 
-    private function failure(): Response
+    /** Il parametro "error" arriva dall'indirizzo: nel log solo [A-Za-z0-9_.-], al massimo 64 caratteri. */
+    private static function logSafe(string $value): string
     {
-        return $this->page('booking/google-error', 'Accesso non riuscito', [], 400);
+        return substr((string) preg_replace('/[^A-Za-z0-9_.-]/', '', $value), 0, 64);
+    }
+
+    private function failure(int $status = 400): Response
+    {
+        return $this->page('booking/google-error', 'Accesso non riuscito', [], $status);
     }
 
     /** @param array<string,mixed> $data */

@@ -295,6 +295,13 @@ final class App
         return $this->service('httpClient', fn () => new CurlHttpClient());
     }
 
+    /** Sostituisce il client HTTP verso Google (test); provider e controller già costruiti vengono rifatti. */
+    public function useHttpClient(HttpClient $c): void
+    {
+        unset($this->services['googleOAuth'], $this->services['googleAuthController']);
+        $this->services['httpClient'] = $c;
+    }
+
     /** Il provider finto esiste solo in sviluppo e solo se google.fake è true: in produzione la config viene ignorata. */
     public function googleOAuth(): GoogleOAuthProvider
     {
@@ -506,6 +513,7 @@ final class App
             $this->view,
             $this->branding(),
             $this->basePath,
+            (string) $this->config->get('app.base_url', ''),
         ));
         // Avvio e ritorno da Google scrivono e consumano lo "state" OAuth: niente HEAD.
         $this->router->add('GET', '/auth/google', fn (Request $r) => $google()->start($r), noHead: true);

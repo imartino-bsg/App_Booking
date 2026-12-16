@@ -24,11 +24,14 @@ final class FakeGoogleOAuth implements GoogleOAuthProvider
     public function identityFromCode(string $code): GoogleIdentity
     {
         $data = json_decode((string) base64_decode($code, true), true);
-        $email = is_array($data) ? trim((string) ($data['email'] ?? '')) : '';
+        $email = is_array($data) && is_string($data['email'] ?? null) ? trim($data['email']) : '';
         if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new GoogleAuthError('Email finta non valida');
         }
-        $name = trim((string) $data['name']);
+        if (!is_string($data['name'] ?? '')) {
+            throw new GoogleAuthError('Nome finto non valido');
+        }
+        $name = trim($data['name'] ?? '');
 
         return new GoogleIdentity('fake-' . sha1(strtolower($email)), $email, $name === '' ? $email : $name, true);
     }

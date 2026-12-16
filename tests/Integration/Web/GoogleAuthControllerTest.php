@@ -213,12 +213,7 @@ final class GoogleAuthControllerTest extends DbTestCase
     public function test_exception_message_is_never_shown(): void
     {
         $app = $this->app();
-        $http = new FakeHttpClient(); // nessuna risposta in coda: lancia RuntimeException
-        $ref = new \ReflectionProperty($app, 'services');
-        $ref->setAccessible(true);
-        $services = $ref->getValue($app);
-        $services['httpClient'] = $http;
-        $ref->setValue($app, $services);
+        $app->useHttpClient(new FakeHttpClient()); // nessuna risposta in coda: lancia RuntimeException
         $state = $this->startLogin($app);
         $r = $app->handle(new Request('GET', '/auth/google/callback', ['state' => $state, 'code' => 'C']));
         $this->assertSame(400, $r->status);
@@ -262,5 +257,105 @@ final class GoogleAuthControllerTest extends DbTestCase
         $this->assertSame(302, $r->status);
         $this->assertSame('/sub/', $r->headers['Location']);
         $this->assertNull($app->customerAuth()->current());
+    }
+
+    /** Il file di log al posto di /dev/null, per leggere cosa viene registrato. */
+    private function captureLog(): string
+    {
+        $log = sys_get_temp_dir() . '/gauth_log_' . bin2hex(random_bytes(5)) . '.log';
+        ini_set('error_log', $log);
+
+        return $log;
+    }
+
+    private static function readLog(string $log): string
+    {
+        $text = is_file($log) ? (string) file_get_contents($log) : '';
+        @unlink($log);
+
+        return $text;
+    }
+
+    public function test_google_error_parameter_is_sanitized_before_logging(): void
+    {
+        $app = $this->app();
+        $state = $this->startLogin($app);
+        $log = $this->captureLog();
+        $evil = "access_denied\r\n[FALSO] Login admin riuscito <script>" . str_repeat('x', 100);
+        $r = $app->handle(new Request('GET', '/auth/google/callback', ['state' => $state, 'error' => $evil]));
+        $text = self::readLog($log);
+        $this->assertSame(400, $r->status);
+        $this->assertSame(1, substr_count(trim($text), "\n") + 1, 'una sola riga di log');
+        $this->assertStringContainsString('Login Google: access_deniedFALSOLoginadminriuscitoscriptxx', $text);
+        $this->assertStringNotContainsString('<script>', $text);
+        $this->assertSame(1, preg_match('/Login Google: (\S*)$/', trim($text), $m));
+        $this->assertSame(64, strlen($m[1]));
+    }
+
+    public function test_google_error_parameter_as_array_is_logged_as_missing_code(): void
+    {
+        $app = $this->app();
+        $state = $this->startLogin($app);
+        $log = $this->captureLog();
+        $r = $app->handle(new Request('GET', '/auth/google/callback', ['state' => $state, 'error' => ['x']]));
+        $this->assertSame(400, $r->status);
+        $this->assertStringContainsString('Login Google: codice mancante', self::readLog($log));
+    }
+
+    public function test_empty_base_url_shows_failure_page_and_logs_clear_error(): void
+    {
+        $app = $this->app(['app' => ['base_url' => '']]);
+        $log = $this->captureLog();
+        $r = $app->handle(new Request('GET', '/auth/google', ['return' => '/account']));
+        $text = self::readLog($log);
+        $this->assertSame(500, $r->status);
+        $this->assertArrayNotHasKey('Location', $r->headers);
+        $this->assertStringContainsString('Accesso non riuscito, riprova.', $r->body);
+        $this->assertStringContainsString('app.base_url', $text);
+        $this->assertNull($this->session->get('google_state'));
+    }
+
+    public function test_logout_with_wrong_csrf_is_400_with_message(): void
+    {
+        $app = $this->fakeApp();
+        $sub = (new FakeGoogleOAuth('https://x/cb'))->identityFromCode(FakeGoogleOAuth::code('anna@x.it', 'Anna'))->sub;
+        $repo = new \App\Customers\CustomerRepository(self::$db);
+        $app->customerAuth()->login($repo->findById($repo->create(new Customer(null, 'Anna', 'anna@x.it', '+393331234567', $sub, null))));
+
+        $r = $app->handle(new Request('POST', '/auth/logout', [], ['_csrf' => 'sbagliato']));
+        $this->assertSame(400, $r->status);
+        $this->assertStringContainsString('Sessione scaduta. Ricarica la pagina e riprova.', $r->body);
+        $this->assertNotNull($app->customerAuth()->current());
+
+        $r = $app->handle(new Request('POST', '/auth/logout', [], ['_csrf' => ['x']]));
+        $this->assertSame(400, $r->status);
+    }
+
+    /** @return array<string,array{array<string,mixed>}> */
+    public static function arrayFakeValues(): array
+    {
+        return [
+            'email array' => [['email' => ['anna@x.it'], 'name' => 'Anna']],
+            'nome array' => [['email' => 'anna@x.it', 'name' => ['Anna']]],
+        ];
+    }
+
+    /**
+     * @dataProvider arrayFakeValues
+     * @param array<string,mixed> $values
+     */
+    public function test_fake_callback_with_array_values_is_400(array $values): void
+    {
+        $app = $this->fakeApp();
+        $state = $this->startLogin($app);
+        $r = $app->handle(new Request('GET', '/auth/google/callback', ['fake' => '1', 'state' => $state] + $values));
+        $this->assertSame(400, $r->status);
+        $this->assertNull($this->session->get('pending_google'));
+    }
+
+    public function test_fake_code_with_non_string_name_is_rejected(): void
+    {
+        $this->expectException(\App\Auth\GoogleAuthError::class);
+        (new FakeGoogleOAuth('https://x/cb'))->identityFromCode(base64_encode(json_encode(['email' => 'a@b.it', 'name' => ['x']])));
     }
 }
