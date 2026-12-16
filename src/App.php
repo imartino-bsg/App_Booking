@@ -578,11 +578,13 @@ final class App
         $account = fn (): AccountController => $this->service('accountController', fn () => new AccountController(
             $this->customerAuth(),
             $this->appointments(),
+            $this->customers(),
             $this->bookingService(),
             $this->db(),
             $this->mailer(),
             new IcsGenerator(),
             $this->csrf(),
+            $this->session(),
             $this->view,
             $this->branding(),
             $this->settings(),
@@ -594,6 +596,7 @@ final class App
         $this->router->add('GET', '/account', fn (Request $r) => $account()->index($r));
         $this->router->add('POST', '/account/appuntamenti/{id}/disdici', fn (Request $r) => $account()->cancel($r));
         $this->router->add('GET', '/account/appuntamenti/{id}.ics', fn (Request $r) => $account()->ics($r));
+        $this->router->add('GET', '/account/richiesta-cancellazione', fn (Request $r) => $account()->confirmDeletion($r));
         $this->router->add('POST', '/account/richiesta-cancellazione', fn (Request $r) => $account()->requestDeletion($r));
 
         $agenda = fn (): AdminAgendaController => $this->service('adminAgendaController', fn () => new AdminAgendaController(

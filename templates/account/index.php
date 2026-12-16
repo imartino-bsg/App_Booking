@@ -28,9 +28,6 @@
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <button type="submit" class="button">Esci</button>
     </form>
-    <form method="post" action="<?= $e($basePath) ?>/account/richiesta-cancellazione">
-        <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
-        <button type="submit" class="button link">Chiedi la cancellazione dei tuoi dati</button>
-    </form>
+    <p><a class="text-link" href="<?= $e($basePath) ?>/account/richiesta-cancellazione">Chiedi la cancellazione dei tuoi dati</a></p>
     <p><a href="<?= $e($basePath) ?>/privacy">Informativa privacy</a></p>
 </section>

@@ -14,12 +14,14 @@ use App\Clock;
 use App\Config\InstallConfig;
 use App\Config\Settings;
 use App\Customers\Customer;
+use App\Customers\CustomerRepository;
 use App\Db\Database;
 use App\Http\Request;
 use App\Http\Response;
 use App\Notify\IcsGenerator;
 use App\Notify\Mailer;
 use App\Security\Csrf;
+use App\Security\Session;
 use App\Support\Branding;
 use App\Support\ItalianDate;
 use App\View;
@@ -28,29 +30,36 @@ use Throwable;
 
 /**
  * Area cliente: prenotazioni future (solo quelle fatte online), disdetta, file calendario, richiesta di cancellazione dati.
- * L'esito delle azioni torna nella query `esito` (testi fissi qui sotto): dopo aver chiuso la sessione per le
- * operazioni lente non si può più scrivere un messaggio flash.
+ * L'esito delle azioni è un messaggio flash monouso (chiave fissa, testi qui sotto): chi ha chiuso la sessione per
+ * un'operazione lenta la riapre con reopen() prima di scriverlo.
  */
 final class AccountController
 {
     private const ACCOUNT = '/account';
+    private const DELETION = '/account/richiesta-cancellazione';
+    private const FLASH = 'account';
+    /** Al massimo una richiesta di cancellazione dati ogni tante ore per cliente. */
+    private const DELETION_EVERY_HOURS = 24;
 
     private const OUTCOMES = [
         'disdetta' => ['ok', 'Prenotazione disdetta.'],
         'troppo-tardi' => ['error', 'Mancano meno di %d ore: per disdire chiama il salone.'],
         'richiesta-inviata' => ['ok', 'Richiesta inviata al salone. Ti contatterà per conferma.'],
         'richiesta-fallita' => ['error', 'Non è stato possibile inviare la richiesta, chiama il salone.'],
+        'richiesta-gia-inviata' => ['ok', 'Hai già inviato la richiesta nelle ultime 24 ore: il salone ti contatterà.'],
     ];
 
     /** @param Closure():void $closeSession rilascia il lock di sessione prima delle operazioni lente */
     public function __construct(
         private readonly CustomerAuth $auth,
         private readonly AppointmentRepository $appointments,
+        private readonly CustomerRepository $customers,
         private readonly BookingService $booking,
         private readonly Database $db,
         private readonly Mailer $mailer,
         private readonly IcsGenerator $ics,
         private readonly Csrf $csrf,
+        private readonly Session $session,
         private readonly View $view,
         private readonly Branding $branding,
         private readonly Settings $settings,
@@ -83,7 +92,7 @@ final class AccountController
                 'canCancel' => $a->start >= $limit,
             ];
         }
-        $esito = is_string($r->query['esito'] ?? null) ? (self::OUTCOMES[$r->query['esito']] ?? null) : null;
+        $esito = self::OUTCOMES[(string) $this->session->flash(self::FLASH)] ?? null;
         $phone = trim($this->settings->get('salon_phone'));
 
         return $this->render('account/index', 'Le mie prenotazioni', [
@@ -147,6 +156,21 @@ final class AccountController
         ]);
     }
 
+    /** Pagina "Confermi la richiesta?": la richiesta parte solo dal suo modulo. */
+    public function confirmDeletion(Request $r): Response
+    {
+        $customer = $this->auth->current();
+        if ($customer === null) {
+            return $this->toLogin();
+        }
+
+        return $this->render('account/deletion', 'Cancellazione dei dati', [
+            'csrf' => $this->csrf->token(),
+            'alreadySent' => $this->customers->deletionRequestedWithin((int) $customer->id, $this->clock->now(), self::DELETION_EVERY_HOURS),
+            'alreadySentText' => self::OUTCOMES['richiesta-gia-inviata'][1],
+        ]);
+    }
+
     public function requestDeletion(Request $r): Response
     {
         if (!$this->csrfOk($r)) {
@@ -156,11 +180,18 @@ final class AccountController
         if ($customer === null) {
             return $this->toLogin();
         }
+        if (($r->body['conferma'] ?? null) !== '1') {
+            return Response::redirect($this->basePath . self::DELETION);
+        }
         $to = $this->deletionRecipient();
         if ($to === null) {
             error_log('Richiesta cancellazione dati: nessun destinatario (salon_email vuoto e nessun titolare).');
 
             return $this->back('richiesta-fallita');
+        }
+        $now = $this->clock->now();
+        if (!$this->customers->claimDeletionRequest((int) $customer->id, $now, self::DELETION_EVERY_HOURS)) {
+            return $this->back('richiesta-gia-inviata');
         }
 
         ($this->closeSession)();
@@ -168,6 +199,7 @@ final class AccountController
             $this->sendDeletionRequest($to, $customer);
         } catch (Throwable $e) {
             error_log('Richiesta cancellazione dati non inviata: ' . $e->getMessage());
+            $this->customers->releaseDeletionRequest((int) $customer->id, $now);
 
             return $this->back('richiesta-fallita');
         }
@@ -177,7 +209,8 @@ final class AccountController
 
     private function sendDeletionRequest(string $to, Customer $c): void
     {
-        $subject = 'Richiesta cancellazione dati: ' . $c->name;
+        // Il nome viene da Google o dal salone: niente a capo o tabulazioni nell'intestazione Subject.
+        $subject = 'Richiesta cancellazione dati: ' . trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $c->name));
         $data = [
             'salonName' => $this->branding->salonName(),
             'color' => $this->branding->primaryColor(),
@@ -221,9 +254,13 @@ final class AccountController
         return $this->csrf->check(is_string($t) ? $t : null);
     }
 
+    /** Esito come flash monouso; la sessione può essere stata chiusa per l'operazione lenta, quindi si riapre. */
     private function back(string $outcome): Response
     {
-        return Response::redirect($this->basePath . self::ACCOUNT . '?esito=' . $outcome);
+        $this->session->reopen();
+        $this->session->flash(self::FLASH, $outcome);
+
+        return Response::redirect($this->basePath . self::ACCOUNT);
     }
 
     private function toLogin(): Response

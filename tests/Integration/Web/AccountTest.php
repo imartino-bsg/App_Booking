@@ -60,7 +60,7 @@ final class AccountTest extends WebTestCase
 
         $this->assertSame(302, $this->request('GET', '/account/appuntamenti/1.ics')->status);
         $this->assertSame(302, $this->request('POST', '/account/appuntamenti/1/disdici', ['_csrf' => $this->csrf()])->status);
-        $this->assertSame(302, $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()])->status);
+        $this->assertSame(302, $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1'])->status);
     }
 
     public function test_lists_only_own_future_appointments(): void
@@ -211,7 +211,7 @@ final class AccountTest extends WebTestCase
         $anna = $this->customer('Anna <b>Bianchi</b>');
         $this->loginCustomer($anna);
 
-        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()]);
+        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
 
         $this->assertSame(302, $r->status);
         $this->assertCount(1, $this->mailer()->sent);
@@ -231,7 +231,7 @@ final class AccountTest extends WebTestCase
         $this->app()->adminAuth()->logout();
         $this->loginCustomer($this->customer());
 
-        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()]);
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
 
         $this->assertSame(['owner@salone.test'], array_column($this->mailer()->sent, 'to'));
     }
@@ -240,7 +240,7 @@ final class AccountTest extends WebTestCase
     {
         $this->loginCustomer($this->customer());
 
-        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()]);
+        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
 
         $this->assertSame([], $this->mailer()->sent);
         $this->assertStringContainsString(
@@ -255,11 +255,126 @@ final class AccountTest extends WebTestCase
         $this->mailer()->failWith(new \RuntimeException('SMTP giù'));
         $this->loginCustomer($this->customer());
 
-        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()]);
+        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
 
         $page = $this->request('GET', $r->headers['Location'])->body;
         $this->assertStringContainsString('Non è stato possibile inviare la richiesta, chiama il salone.', $page);
         $this->assertStringNotContainsString('SMTP', $page);
+    }
+
+    public function test_outcome_is_a_one_time_flash_not_a_query_parameter(): void
+    {
+        $anna = $this->customer();
+        $id = $this->appointment($anna, '2026-12-17 10:00');
+        $this->loginCustomer($anna);
+
+        $r = $this->request('POST', '/account/appuntamenti/' . $id . '/disdici', ['_csrf' => $this->csrf()]);
+
+        $this->assertSame('/account', $r->headers['Location']);
+        $this->assertStringContainsString('Prenotazione disdetta.', $this->request('GET', '/account')->body);
+        $this->assertStringNotContainsString('Prenotazione disdetta.', $this->request('GET', '/account')->body);
+        // Un link con ?esito= non fa più comparire messaggi.
+        $this->assertStringNotContainsString('Prenotazione disdetta.', $this->request('GET', '/account?esito=disdetta')->body);
+    }
+
+    public function test_appointment_exactly_at_deadline_can_be_cancelled(): void
+    {
+        $anna = $this->customer();
+        $id = $this->appointment($anna, '2026-12-16 08:00'); // esattamente 24 ore dopo le 08:00 del 15/12
+        $this->loginCustomer($anna);
+
+        $this->assertStringContainsString('/disdici', $this->request('GET', '/account')->body);
+        $r = $this->request('POST', '/account/appuntamenti/' . $id . '/disdici', ['_csrf' => $this->csrf()]);
+
+        $this->assertSame('cancelled', $this->statusOf($id));
+        $this->assertStringContainsString('Prenotazione disdetta.', $this->request('GET', $r->headers['Location'])->body);
+    }
+
+    public function test_one_minute_inside_deadline_cannot_be_cancelled(): void
+    {
+        $anna = $this->customer();
+        $id = $this->appointment($anna, '2026-12-16 07:59');
+        $this->loginCustomer($anna);
+
+        $this->assertStringNotContainsString('/disdici', $this->request('GET', '/account')->body);
+        $this->request('POST', '/account/appuntamenti/' . $id . '/disdici', ['_csrf' => $this->csrf()]);
+        $this->assertSame('confirmed', $this->statusOf($id));
+    }
+
+    public function test_deletion_request_needs_confirmation_page(): void
+    {
+        $this->app()->settings()->set('salon_email', 'salone@example.com');
+        $this->assertSame('/auth/google?return=/account', $this->request('GET', '/account/richiesta-cancellazione')->headers['Location']);
+        $this->loginCustomer($this->customer());
+
+        $account = $this->request('GET', '/account')->body;
+        $this->assertStringContainsString('href="/account/richiesta-cancellazione"', $account);
+        $this->assertStringNotContainsString('action="/account/richiesta-cancellazione"', $account);
+
+        $page = $this->request('GET', '/account/richiesta-cancellazione');
+        $this->assertSame(200, $page->status);
+        $this->assertStringContainsString('Confermi la richiesta?', $page->body);
+        $this->assertStringContainsString('action="/account/richiesta-cancellazione"', $page->body);
+        $this->assertStringContainsString('name="conferma" value="1"', $page->body);
+        $this->assertStringContainsString('name="_csrf" value="' . $this->csrf() . '"', $page->body);
+        $this->assertStringContainsString('href="/account"', $page->body);
+
+        // Senza la conferma il POST rimanda alla pagina di conferma e non invia nulla.
+        $r = $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf()]);
+        $this->assertSame('/account/richiesta-cancellazione', $r->headers['Location']);
+        $this->assertSame([], $this->mailer()->sent);
+    }
+
+    public function test_deletion_request_is_limited_to_one_every_24_hours(): void
+    {
+        $this->app()->settings()->set('salon_email', 'salone@example.com');
+        $anna = $this->customer();
+        $this->loginCustomer($anna);
+        $confirm = ['_csrf' => $this->csrf(), 'conferma' => '1'];
+
+        $this->request('POST', '/account/richiesta-cancellazione', $confirm);
+        $this->assertCount(1, $this->mailer()->sent);
+
+        $this->clock()->set('2026-12-16 07:59');
+        $r = $this->request('POST', '/account/richiesta-cancellazione', $confirm);
+        $this->assertCount(1, $this->mailer()->sent);
+        $this->assertSame('/account', $r->headers['Location']);
+        $this->assertStringContainsString('Hai già inviato la richiesta nelle ultime 24 ore', $this->request('GET', '/account')->body);
+        $page = $this->request('GET', '/account/richiesta-cancellazione')->body;
+        $this->assertStringContainsString('Hai già inviato la richiesta nelle ultime 24 ore', $page);
+        $this->assertStringNotContainsString('name="conferma"', $page);
+
+        // Un'altra cliente non è bloccata dalla richiesta di Anna.
+        $this->loginCustomer($this->customer('Bea Neri', 'sub-bea'));
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
+        $this->assertCount(2, $this->mailer()->sent);
+
+        $this->loginCustomer($anna);
+        $this->clock()->set('2026-12-16 08:00'); // 24 ore esatte dopo la prima
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
+        $this->assertCount(3, $this->mailer()->sent);
+    }
+
+    public function test_failed_deletion_request_can_be_retried_at_once(): void
+    {
+        $this->app()->settings()->set('salon_email', 'salone@example.com');
+        $this->mailer()->failWith(new \RuntimeException('SMTP giù'));
+        $this->loginCustomer($this->customer());
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
+
+        $this->mailer()->failWith(null);
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
+        $this->assertCount(1, $this->mailer()->sent);
+    }
+
+    public function test_deletion_request_subject_has_no_line_breaks_from_name(): void
+    {
+        $this->app()->settings()->set('salon_email', 'salone@example.com');
+        $this->loginCustomer($this->customer("Anna\r\nBcc: spia@example.com\tX"));
+
+        $this->request('POST', '/account/richiesta-cancellazione', ['_csrf' => $this->csrf(), 'conferma' => '1']);
+
+        $this->assertSame('Richiesta cancellazione dati: Anna Bcc: spia@example.com X', $this->mailer()->sent[0]['subject']);
     }
 
     public function test_privacy_page_shows_salon_legal_data(): void

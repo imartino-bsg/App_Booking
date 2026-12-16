@@ -77,7 +77,8 @@ final class AdminTechTest extends WebTestCase
 
         $this->assertSame(200, $r->status);
         $this->assertStringContainsString(trim((string) file_get_contents(__DIR__ . '/../../../VERSION')), $r->body);
-        $this->assertStringContainsString('004_telefoni.sql', $r->body);
+        $migrations = glob(__DIR__ . '/../../../migrations/*.sql') ?: [];
+        $this->assertStringContainsString(basename((string) end($migrations)), $r->body); // l'ultima migrazione applicata
         $this->assertStringContainsString('Invia email di prova', $r->body);
         $this->assertStringContainsString('smtp.hostinger.com', $r->body);
         $this->assertStringContainsString('https://salone.test/auth/google/callback', $r->body);

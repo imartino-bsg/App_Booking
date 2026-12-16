@@ -78,7 +78,7 @@ tests/                    bootstrap.php, Support/, Unit/, Integration/, e2e/smok
 | GET `/prenota`, POST `/prenota/seleziona`, GET/POST `/prenota/telefono`, GET/POST `/prenota/conferma`, GET `/prenota/fatto/{id}` | Booking | pubblico / cliente loggato dove serve |
 | GET `/api/catalog`, `/api/days`, `/api/slots` | BookingApi | pubblico |
 | GET `/auth/google`, `/auth/google/callback`, POST `/auth/logout` | GoogleAuth | pubblico |
-| GET `/account`, POST `/account/appuntamenti/{id}/disdici`, GET `/account/appuntamenti/{id}.ics`, POST `/account/richiesta-cancellazione` | Account | cliente |
+| GET `/account`, POST `/account/appuntamenti/{id}/disdici`, GET `/account/appuntamenti/{id}.ics`, GET/POST `/account/richiesta-cancellazione` | Account | cliente |
 | GET `/privacy` | Privacy | pubblico |
 | GET `/media/{name}` | Media (file da `data/uploads/`) | pubblico |
 | GET/POST `/admin/login`, POST `/admin/logout`, GET/POST `/admin/password-reset`, GET/POST `/admin/reset` | AdminAuth | pubblico |

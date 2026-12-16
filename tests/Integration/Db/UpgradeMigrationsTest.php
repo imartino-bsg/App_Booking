@@ -132,6 +132,22 @@ final class UpgradeMigrationsTest extends TestCase
         );
     }
 
+    public function test_005_adds_deletion_request_column_and_can_be_run_again(): void
+    {
+        $this->migrateUpTo('004_telefoni.sql');
+        $this->db->insert('customers', ['name' => 'Anna', 'phone' => '+393331234567', 'created_at' => '2026-12-01 09:00:00']);
+
+        $this->assertSame(['005_richiesta_cancellazione.sql'], $this->migrateUpTo('005_richiesta_cancellazione.sql'));
+        $this->db->exec("DELETE FROM schema_migrations WHERE version = '005_richiesta_cancellazione.sql'");
+        $this->assertSame(['005_richiesta_cancellazione.sql'], $this->migrateUpTo('005_richiesta_cancellazione.sql'));
+
+        $this->assertNull($this->db->value('SELECT deletion_requested_at FROM customers'));
+        $this->assertSame('YES', $this->db->value(
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'customers' AND COLUMN_NAME = 'deletion_requested_at'"
+        ));
+    }
+
     /**
      * Prima della correzione del Task B4, "39 333 1234567" scritto senza + diventava +39393331234567. La 004 corregge
      * solo i valori che, tolto il 39 in più, sono un cellulare italiano plausibile (+39 3…, 9–10 cifre dopo il 39);

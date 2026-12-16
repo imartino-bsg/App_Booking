@@ -119,6 +119,37 @@ final class CustomerRepository
         $this->db->update('customers', $row, ['id' => $id]);
     }
 
+    /**
+     * Registra una richiesta di cancellazione dati se l'ultima è di almeno $minHours ore fa (o non c'è): UPDATE
+     * condizionale, quindi due richieste contemporanee non passano entrambe. False se il limite non lo consente.
+     */
+    public function claimDeletionRequest(int $id, DateTimeImmutable $now, int $minHours): bool
+    {
+        return $this->db->exec(
+            'UPDATE customers SET deletion_requested_at = ?
+             WHERE id = ? AND (deletion_requested_at IS NULL OR deletion_requested_at <= ?)',
+            [$now->format(self::FORMAT), $id, $now->modify('-' . $minHours . ' hours')->format(self::FORMAT)]
+        ) === 1;
+    }
+
+    /** Annulla la registrazione fatta da claimDeletionRequest() (invio non riuscito): si può riprovare subito. */
+    public function releaseDeletionRequest(int $id, DateTimeImmutable $claimedAt): void
+    {
+        $this->db->exec(
+            'UPDATE customers SET deletion_requested_at = NULL WHERE id = ? AND deletion_requested_at = ?',
+            [$id, $claimedAt->format(self::FORMAT)]
+        );
+    }
+
+    /** Vero se il cliente ha già inviato una richiesta di cancellazione negli ultimi $hours. */
+    public function deletionRequestedWithin(int $id, DateTimeImmutable $now, int $hours): bool
+    {
+        return $this->db->value(
+            'SELECT 1 FROM customers WHERE id = ? AND deletion_requested_at > ?',
+            [$id, $now->modify('-' . $hours . ' hours')->format(self::FORMAT)]
+        ) !== null;
+    }
+
     /** Senza telefono né email non c'è nulla da archiviare: restituisce null. */
     public function findOrCreateManual(string $name, ?string $normalizedPhone, ?string $email): ?Customer
     {
