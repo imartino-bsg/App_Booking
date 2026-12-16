@@ -49,7 +49,7 @@ try {
         $db,
         new ServiceRepository($db),
         $operators,
-        new DayContextLoader($operators, new ScheduleRepository($db), $appointments, 'Europe/Rome'),
+        new DayContextLoader($operators, $schedule = new ScheduleRepository($db), $appointments, 'Europe/Rome'),
         $appointments,
         $customers,
         new AvailabilityCalculator(),
@@ -60,6 +60,7 @@ try {
             }
         },
         new FixedClock('2026-12-15 08:00'),
+        $schedule,
     );
     $customer = $customers->findById($customerId) ?? throw new RuntimeException("Cliente $customerId inesistente");
 

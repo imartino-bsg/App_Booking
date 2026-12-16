@@ -19,7 +19,9 @@ use App\Customers\PhoneNumber;
 use App\Db\Database;
 use App\Notify\Kind;
 use App\Notify\Notifier;
+use App\Schedule\Closure;
 use App\Schedule\DayContextLoader;
+use App\Schedule\ScheduleRepository;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
@@ -43,6 +45,7 @@ final class BookingService
         private Settings $settings,
         private Notifier $notifier,
         private Clock $clock,
+        private ScheduleRepository $schedule,
     ) {
     }
 
@@ -289,8 +292,13 @@ final class BookingService
         $range = new TimeRange($m->start, $m->start->modify('+' . $minutes . ' minutes'));
         if (!$force) {
             $conflicts = $this->appointments->overlapping($m->operatorId, $range, $excludeId);
-            if ($conflicts !== []) {
-                throw new OverlapConflict($conflicts);
+            // U2: anche i blocchi dell'operatore e le chiusure del salone sono conflitti.
+            $blocks = array_values(array_filter(
+                $this->schedule->closuresBetween($range->start, $range->end),
+                static fn (Closure $c): bool => $c->operatorId === null || $c->operatorId === $m->operatorId
+            ));
+            if ($conflicts !== [] || $blocks !== []) {
+                throw new OverlapConflict($conflicts, $blocks);
             }
         }
 

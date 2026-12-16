@@ -226,6 +226,7 @@ final class AdminAgendaTest extends WebTestCase
 
         $conflict = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30'])), 409);
         $this->assertSame([['id' => $existing, 'customerName' => 'Anna Rossi', 'start' => '10:00', 'end' => '10:45']], $conflict['conflicts']);
+        $this->assertSame([], $conflict['blocks']);
         $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
 
         $created = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30', 'force' => true])), 201);
@@ -238,6 +239,35 @@ final class AdminAgendaTest extends WebTestCase
         $this->assertFalse($created['sendEmails']);
         $this->assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM appointments WHERE status = 'confirmed'"));
         $this->assertSame([], $this->spy->calls, 'senza email nessuna notifica');
+    }
+
+    public function test_create_inside_a_block_returns_409_with_blocks_then_force_creates(): void
+    {
+        // U2: dentro un blocco o una chiusura → 409 con `blocks`; agenda.js chiede conferma e rinvia con force.
+        $this->loginAdmin(Role::Owner);
+        $block = $this->json($this->api('POST', '/admin/api/blocks', [
+            'operatorId' => $this->ids['giulia'], 'date' => self::DAY, 'start' => '10:00', 'end' => '11:00', 'reason' => 'Corso',
+        ]), 201);
+
+        $conflict = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30'])), 409);
+        $this->assertSame([], $conflict['conflicts']);
+        $this->assertSame([['id' => $block['id'], 'start' => '10:00', 'end' => '11:00', 'reason' => 'Corso']], $conflict['blocks']);
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+
+        $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30', 'force' => true])), 201);
+    }
+
+    public function test_update_into_a_salon_closure_returns_409_with_blocks_clipped_to_the_day(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $id = $this->insertAppointment(self::DAY . ' 10:00', source: 'manual');
+        $closure = (new \App\Schedule\ScheduleRepository(self::$db))->addClosure(new \App\Schedule\Closure(
+            null, null, new \DateTimeImmutable('2026-12-15 12:00'), new \DateTimeImmutable('2026-12-17 12:00'), null
+        ));
+
+        $conflict = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody(['time' => '16:00', 'customerName' => 'Anna Rossi'])), 409);
+        $this->assertSame([['id' => $closure, 'start' => '00:00', 'end' => '24:00', 'reason' => null]], $conflict['blocks']);
+        $this->assertSame([], $this->spy->calls);
     }
 
     public function test_create_validation_errors(): void

@@ -325,6 +325,7 @@ final class App
                 $this->settings(),
                 $this->notifier(),
                 $this->clock(),
+                $this->schedule(),
             );
         });
     }

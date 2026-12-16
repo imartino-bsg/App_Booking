@@ -148,7 +148,7 @@ final class AdminAgendaController
         try {
             $a = $this->booking->createManual($input['appointment'], $input['force']);
         } catch (OverlapConflict $e) {
-            return self::conflict($e);
+            return self::conflict($e, $input['appointment']->start);
         } catch (InvalidArgumentException $e) {
             return self::rejected($e);
         }
@@ -185,7 +185,7 @@ final class AdminAgendaController
         } catch (NotFound) {
             return self::notFound();
         } catch (OverlapConflict $e) {
-            return self::conflict($e);
+            return self::conflict($e, $input['appointment']->start);
         } catch (InvalidArgumentException $e) {
             return self::rejected($e);
         }
@@ -401,14 +401,26 @@ final class AdminAgendaController
         return Response::json(['errors' => $errors], 422);
     }
 
-    private static function conflict(OverlapConflict $e): Response
+    /** 409 con gli appuntamenti sovrapposti e i blocchi/chiusure toccati (ritagliati sul giorno dell'appuntamento). */
+    private static function conflict(OverlapConflict $e, DateTimeImmutable $start): Response
     {
-        return Response::json(['conflicts' => array_map(static fn (Appointment $a): array => [
-            'id' => $a->id,
-            'customerName' => $a->customerName,
-            'start' => $a->start->format('H:i'),
-            'end' => $a->end->format('H:i'),
-        ], $e->conflicts)], 409);
+        $dayStart = $start->setTime(0, 0);
+        $dayEnd = $dayStart->modify('+1 day')->setTime(0, 0);
+
+        return Response::json([
+            'conflicts' => array_map(static fn (Appointment $a): array => [
+                'id' => $a->id,
+                'customerName' => $a->customerName,
+                'start' => $a->start->format('H:i'),
+                'end' => $a->end->format('H:i'),
+            ], $e->conflicts),
+            'blocks' => array_map(static fn (Block $b): array => [
+                'id' => $b->id,
+                'start' => max($b->start, $dayStart)->format('H:i'),
+                'end' => $b->end >= $dayEnd ? '24:00' : $b->end->format('H:i'),
+                'reason' => $b->reason,
+            ], $e->blocks),
+        ], 409);
     }
 
     /** Dati rifiutati dal dominio dopo la validazione (corsa con una modifica del catalogo): mai il messaggio interno. */

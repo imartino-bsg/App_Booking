@@ -22,6 +22,7 @@ use App\Config\Settings;
 use App\Customers\Customer;
 use App\Customers\CustomerRepository;
 use App\Notify\Kind;
+use App\Schedule\Closure;
 use App\Schedule\DayContextLoader;
 use App\Schedule\ScheduleRepository;
 use DateTimeImmutable;
@@ -45,6 +46,7 @@ final class BookingServiceTest extends DbTestCase
     private int $marco;
     private Customer $cliente;
     private FixedClock $clock;
+    private ScheduleRepository $schedule;
 
     protected function setUp(): void
     {
@@ -54,7 +56,7 @@ final class BookingServiceTest extends DbTestCase
         $this->spy = new SpyNotifier();
         $services = new ServiceRepository(self::$db);
         $operators = new OperatorRepository(self::$db);
-        $schedule = new ScheduleRepository(self::$db);
+        $schedule = $this->schedule = new ScheduleRepository(self::$db);
         $this->appointments = new AppointmentRepository(self::$db);
         $this->customers = new CustomerRepository(self::$db);
         $settings = new Settings(self::$db);
@@ -69,6 +71,7 @@ final class BookingServiceTest extends DbTestCase
             $settings,
             $this->spy,
             $this->clock,
+            $schedule,
         );
 
         $this->taglio = $services->save(new Service(null, 'Donna', 'Taglio donna', 45, 2500, true, 1));
@@ -532,5 +535,57 @@ final class BookingServiceTest extends DbTestCase
             self::$db->exec('SET SESSION innodb_lock_wait_timeout = DEFAULT');
             $other->pdo()->rollBack();
         }
+    }
+
+    public function test_manual_inside_a_salon_or_own_operator_block_requires_force(): void
+    {
+        // U2: un blocco o una chiusura è un conflitto come una sovrapposizione.
+        $lunch = $this->schedule->addClosure(new Closure(null, null, $this->dt('2026-12-16 12:00'), $this->dt('2026-12-16 13:00'), 'Pranzo'));
+        $doctor = $this->schedule->addClosure(new Closure(null, $this->giulia, $this->dt('2026-12-16 15:00'), $this->dt('2026-12-16 16:00'), 'Medico'));
+        $this->schedule->addClosure(new Closure(null, $this->marco, $this->dt('2026-12-16 09:00'), $this->dt('2026-12-16 10:00'), 'Marco fuori'));
+
+        foreach (['2026-12-16 12:30' => $lunch, '2026-12-16 14:30' => $doctor] as $start => $blockId) {
+            try {
+                $this->svc->createManual($this->manual($this->giulia, $start), false);
+                $this->fail('Atteso OverlapConflict per ' . $start);
+            } catch (OverlapConflict $e) {
+                $this->assertSame([], $e->conflicts);
+                $this->assertSame([$blockId], array_map(fn (Closure $c) => $c->id, $e->blocks));
+            }
+        }
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
+
+        // Il blocco di un altro operatore e un blocco adiacente non sono conflitti; con force si inserisce comunque.
+        $this->svc->createManual($this->manual($this->giulia, '2026-12-16 09:00'), false);
+        $this->svc->createManual($this->manual($this->giulia, '2026-12-16 13:00'), false);
+        $forced = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 12:30'), true);
+        $this->assertSame('12:30', $forced->start->format('H:i'));
+    }
+
+    public function test_conflict_reports_both_overlapping_appointments_and_blocks(): void
+    {
+        $web = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $block = $this->schedule->addClosure(new Closure(null, null, $this->dt('2026-12-16 10:30'), $this->dt('2026-12-18 00:00'), 'Ferie'));
+        try {
+            $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:15'), false);
+            $this->fail('Atteso OverlapConflict');
+        } catch (OverlapConflict $e) {
+            $this->assertSame([$web->id], array_map(fn ($a) => $a->id, $e->conflicts));
+            $this->assertSame([$block], array_map(fn (Closure $c) => $c->id, $e->blocks));
+        }
+    }
+
+    public function test_salon_move_into_a_block_requires_force(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $block = $this->schedule->addClosure(new Closure(null, $this->marco, $this->dt('2026-12-16 14:00'), $this->dt('2026-12-16 15:00'), null));
+        try {
+            $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:30'), false);
+            $this->fail('Atteso OverlapConflict');
+        } catch (OverlapConflict $e) {
+            $this->assertSame([$block], array_map(fn (Closure $c) => $c->id, $e->blocks));
+        }
+        $this->assertSame('10:00', $this->appointments->findById($a->id)->start->format('H:i'));
+        $this->assertSame('14:30', $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:30'), true)->start->format('H:i'));
     }
 }
