@@ -71,6 +71,38 @@ final class AppTest extends TestCase
         $this->assertSame('DENY', $app->handle(new Request('GET', '/install/vecchia'))->headers['X-Frame-Options'], 'un valore più restrittivo del controller resta');
     }
 
+    public function test_router_404_and_405_are_full_pages_or_json_for_api(): void
+    {
+        $app = $this->installed();
+        $page = $app->handle(new Request('GET', '/nope'));
+        $this->assertSame(404, $page->status);
+        $this->assertStringContainsString('<html lang="it">', $page->body);
+        $this->assertStringContainsString('Pagina non trovata', $page->body);
+
+        $method = $app->handle(new Request('PUT', '/privacy'));
+        $this->assertSame(405, $method->status);
+        $this->assertStringContainsString('<html lang="it">', $method->body);
+        $this->assertStringContainsString('Richiesta non consentita', $method->body);
+
+        $api = $app->handle(new Request('GET', '/api/nope'));
+        $this->assertSame(404, $api->status);
+        $this->assertSame(['error' => 'Non trovato'], json_decode($api->body, true));
+        $apiMethod = $app->handle(new Request('DELETE', '/admin/api/day'));
+        $this->assertSame(405, $apiMethod->status);
+        $this->assertSame(['error' => 'Metodo non consentito'], json_decode($apiMethod->body, true));
+    }
+
+    public function test_head_on_google_routes_is_405_and_leaves_oauth_state_alone(): void
+    {
+        $app = $this->installed();
+        $session = \App\Security\Session::forTesting();
+        $session->set('google_state', 'stato-in-corso');
+        $app->useSession($session);
+        $this->assertSame(405, $app->handle(new Request('HEAD', '/auth/google/callback', ['state' => 'x', 'code' => 'y']))->status);
+        $this->assertSame(405, $app->handle(new Request('HEAD', '/auth/google'))->status);
+        $this->assertSame('stato-in-corso', $session->get('google_state'));
+    }
+
     public function test_not_installed_redirects_to_install(): void
     {
         $res = $this->notInstalled()->handle(new Request('GET', '/prenota'));

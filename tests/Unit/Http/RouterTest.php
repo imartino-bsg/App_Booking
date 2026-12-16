@@ -101,4 +101,30 @@ final class RouterTest extends TestCase
         $this->expectExceptionMessage('{id}');
         $r->add('GET', '/a/{id}/b/{id}', fn() => Response::html('x'));
     }
+
+    public function test_head_on_no_head_route_is_405_without_running_the_handler(): void
+    {
+        $r = new Router();
+        $runs = 0;
+        $r->add('GET', '/auth/google/callback', function () use (&$runs) {
+            $runs++;
+
+            return Response::html('consumato');
+        }, noHead: true);
+        $this->assertSame(405, $r->dispatch($this->req('HEAD', '/auth/google/callback'))->status);
+        $this->assertSame(0, $runs);
+        $this->assertSame('consumato', $r->dispatch($this->req('GET', '/auth/google/callback'))->body);
+        $this->assertSame(1, $runs);
+    }
+
+    public function test_404_and_405_use_the_given_responders(): void
+    {
+        $r = new Router(
+            static fn (Request $q): Response => Response::html('nf ' . $q->path, 404),
+            static fn (Request $q): Response => Response::html('na ' . $q->method, 405),
+        );
+        $r->add('GET', '/prenota', fn() => Response::html('x'));
+        $this->assertSame('nf /altro', $r->dispatch($this->req('GET', '/altro'))->body);
+        $this->assertSame('na POST', $r->dispatch($this->req('POST', '/prenota'))->body);
+    }
 }

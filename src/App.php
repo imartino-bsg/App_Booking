@@ -73,7 +73,10 @@ final class App
         date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Rome'));
         $this->basePath = Request::basePath((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
         $this->view = new View($this->root . '/templates', ['basePath' => $this->basePath]);
-        $this->router = new Router();
+        $this->router = new Router(
+            fn (Request $r): Response => $this->errors()->notFound(ErrorResponses::isApi($r->path)),
+            fn (Request $r): Response => $this->errors()->methodNotAllowed(ErrorResponses::isApi($r->path)),
+        );
         $this->registerRoutes();
     }
 
@@ -479,8 +482,9 @@ final class App
             $this->branding(),
             $this->basePath,
         ));
-        $this->router->add('GET', '/auth/google', fn (Request $r) => $google()->start($r));
-        $this->router->add('GET', '/auth/google/callback', fn (Request $r) => $google()->callback($r));
+        // Avvio e ritorno da Google scrivono e consumano lo "state" OAuth: niente HEAD.
+        $this->router->add('GET', '/auth/google', fn (Request $r) => $google()->start($r), noHead: true);
+        $this->router->add('GET', '/auth/google/callback', fn (Request $r) => $google()->callback($r), noHead: true);
         $this->router->add('POST', '/auth/logout', fn (Request $r) => $google()->logout($r));
 
         $selection = fn (): CatalogSelection => $this->service('catalogSelection', fn () => new CatalogSelection($this->services(), $this->operators()));

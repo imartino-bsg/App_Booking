@@ -13,8 +13,11 @@ final class ErrorResponses
 {
     public const UNAUTHENTICATED = 'Non autenticato';
     public const FORBIDDEN = 'Non consentito';
+    public const NOT_FOUND = 'Non trovato';
+    public const NOT_ALLOWED = 'Metodo non consentito';
     private const FORBIDDEN_PAGE = 'Accesso non consentito';
     private const NOT_FOUND_PAGE = 'Pagina non trovata';
+    private const NOT_ALLOWED_PAGE = 'Richiesta non consentita';
     private const TO_ADMIN = "Torna all'area riservata";
     private const TO_HOME = 'Vai alla pagina iniziale';
 
@@ -37,9 +40,24 @@ final class ErrorResponses
             : $this->page(self::FORBIDDEN_PAGE, self::TO_ADMIN, '/admin', 403);
     }
 
-    public function notFound(): Response
+    public function notFound(bool $api = false): Response
     {
-        return $this->page(self::NOT_FOUND_PAGE, self::TO_HOME, '/', 404);
+        return $api
+            ? Response::json(['error' => self::NOT_FOUND], 404)
+            : $this->page(self::NOT_FOUND_PAGE, self::TO_HOME, '/', 404);
+    }
+
+    public function methodNotAllowed(bool $api): Response
+    {
+        return $api
+            ? Response::json(['error' => self::NOT_ALLOWED], 405)
+            : $this->page(self::NOT_ALLOWED_PAGE, self::TO_HOME, '/', 405);
+    }
+
+    /** Percorso relativo all'app: /api/... e /admin/api/... rispondono in JSON. */
+    public static function isApi(string $path): bool
+    {
+        return str_starts_with($path, '/api/') || str_starts_with($path, '/admin/api/');
     }
 
     private function page(string $heading, string $linkText, string $link, int $status): Response

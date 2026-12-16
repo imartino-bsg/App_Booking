@@ -4,15 +4,39 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use Closure;
 use LogicException;
 
+/**
+ * Le richieste HEAD senza una rotta propria eseguono l'handler GET e ne scartano il corpo: gli handler GET devono
+ * quindi essere sicuri da ripetere. Le rotte GET che consumano uno stato (es. lo "state" OAuth di Google) vanno
+ * registrate con noHead: true e a una HEAD rispondono 405 senza eseguire niente. Le pagine che leggono e
+ * cancellano un messaggio flash restano ammesse: una HEAD può consumare il messaggio, perdita accettata.
+ */
 final class Router
 {
-    /** @var list<array{method:string,regex:string,handler:callable}> */
+    /** @var list<array{method:string,regex:string,handler:callable,noHead:bool}> */
     private array $routes = [];
+    /** @var Closure(Request):Response */
+    private Closure $notFound;
+    /** @var Closure(Request):Response */
+    private Closure $notAllowed;
 
-    /** @throws LogicException se il percorso ripete un segnaposto (errore di programmazione, visto in sviluppo) */
-    public function add(string $method, string $pattern, callable $handler): void
+    /**
+     * @param (Closure(Request):Response)|null $notFound risposta 404 (predefinita: testo semplice)
+     * @param (Closure(Request):Response)|null $notAllowed risposta 405 (predefinita: testo semplice)
+     */
+    public function __construct(?Closure $notFound = null, ?Closure $notAllowed = null)
+    {
+        $this->notFound = $notFound ?? static fn (Request $r): Response => Response::html('Pagina non trovata', 404);
+        $this->notAllowed = $notAllowed ?? static fn (Request $r): Response => Response::html('Metodo non consentito', 405);
+    }
+
+    /**
+     * @param bool $noHead la rotta GET consuma uno stato: una HEAD riceve 405 invece di eseguirla
+     * @throws LogicException se il percorso ripete un segnaposto (errore di programmazione, visto in sviluppo)
+     */
+    public function add(string $method, string $pattern, callable $handler, bool $noHead = false): void
     {
         preg_match_all('/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/', $pattern, $names);
         $dupes = array_unique(array_diff_assoc($names[1], array_unique($names[1])));
@@ -30,6 +54,7 @@ final class Router
             'method' => strtoupper($method),
             'regex' => '#^' . $regex . '$#',
             'handler' => $handler,
+            'noHead' => $noHead,
         ];
     }
 
@@ -42,22 +67,23 @@ final class Router
             return $res;
         }
         if ($method === 'HEAD') {
-            $get = $this->match($r, 'GET');
+            $get = $this->match($r, 'GET', true);
             if ($get !== null) {
                 return new Response($get->status, '', $get->headers);
             }
         }
 
-        return $this->pathExists($r->path)
-            ? Response::html('Metodo non consentito', 405)
-            : Response::html('Pagina non trovata', 404);
+        return $this->pathExists($r->path) ? ($this->notAllowed)($r) : ($this->notFound)($r);
     }
 
-    private function match(Request $r, string $method): ?Response
+    private function match(Request $r, string $method, bool $forHead = false): ?Response
     {
         foreach ($this->routes as $route) {
             if ($route['method'] !== $method || !preg_match($route['regex'], $r->path, $m)) {
                 continue;
+            }
+            if ($forHead && $route['noHead']) {
+                return null;
             }
             $params = [];
             foreach ($m as $k => $v) {
