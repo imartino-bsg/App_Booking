@@ -181,10 +181,18 @@ final class App
         });
     }
 
-    /** Sostituisce la sessione (test, con Session::forTesting()). */
+    /**
+     * Sostituisce la sessione (test, con Session::forTesting()). I servizi e i controller già costruiti con la
+     * sessione precedente vengono scartati e ricostruiti alla prossima richiesta.
+     */
     public function useSession(Session $s): void
     {
         unset($this->services['csrf'], $this->services['adminAuth'], $this->services['customerAuth']);
+        foreach (array_keys($this->services) as $name) {
+            if (str_ends_with($name, 'Controller')) {
+                unset($this->services[$name]);
+            }
+        }
         $this->services['session'] = $s;
     }
 

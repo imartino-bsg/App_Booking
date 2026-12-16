@@ -105,6 +105,21 @@ final class AppTest extends TestCase
         $this->assertSame($db, $app->db(), 'una sola connessione per richiesta');
     }
 
+    public function test_use_session_rebuilds_controllers_holding_the_old_session(): void
+    {
+        $app = $this->notInstalled();
+        $app->useRequirementsChecker(new \App\Install\RequirementsChecker(sys_get_temp_dir(), static fn (): bool => true));
+        $first = \App\Security\Session::forTesting();
+        $app->useSession($first);
+        $this->assertSame(200, $app->handle(new Request('GET', '/install'))->status);
+        $this->assertIsString($first->get('_csrf'));
+
+        $second = \App\Security\Session::forTesting();
+        $app->useSession($second);
+        $this->assertSame(200, $app->handle(new Request('GET', '/install'))->status);
+        $this->assertIsString($second->get('_csrf'), 'la procedura guidata usa la nuova sessione');
+    }
+
     public function test_constructor_sets_default_timezone_from_config(): void
     {
         $previous = date_default_timezone_get();

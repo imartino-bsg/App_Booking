@@ -205,12 +205,15 @@ final class BookingController
                 $this->clock->now()
             );
         } catch (SlotUnavailable) {
+            // Esito noto solo dopo la prenotazione: si riapre la sessione per rimettere la scelta e il messaggio.
+            $this->session->reopen();
             $this->session->set(self::PENDING, ['serviceIds' => $ctx['serviceIds'], 'operatorId' => $ctx['operatorId']]);
             $this->session->flash(self::FLASH, self::MSG_TAKEN);
 
             return $this->redirect('/prenota?ripristina=1');
         } catch (InvalidArgumentException $e) {
             error_log('Prenotazione online rifiutata: ' . $e->getMessage());
+            $this->session->reopen();
             $this->session->flash(self::FLASH, self::MSG_FAILED);
 
             return $this->redirect('/prenota');

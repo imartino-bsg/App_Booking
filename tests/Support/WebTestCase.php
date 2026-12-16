@@ -20,7 +20,7 @@ use App\Security\Session;
 
 /**
  * Test HTTP attraverso App::handle: installazione alla radice (basePath vuoto), sessione in memoria
- * condivisa tra le richieste, orologio fisso al 15/12/2026 08:00 e mailer in memoria.
+ * condivisa tra le richieste (chiusa a fine richiesta e riaperta per la successiva, come una sessione vera), orologio fisso al 15/12/2026 08:00 e mailer in memoria.
  */
 abstract class WebTestCase extends DbTestCase
 {
@@ -111,7 +111,13 @@ abstract class WebTestCase extends DbTestCase
         }
         $raw = $isJson ? json_encode($data, JSON_THROW_ON_ERROR) : null;
 
-        return $this->app->handle(new Request($method, $route, $query, $body, $files, $headers, '127.0.0.1', [], $raw));
+        try {
+            return $this->app->handle(new Request($method, $route, $query, $body, $files, $headers, '127.0.0.1', [], $raw));
+        } finally {
+            // Come in produzione: a fine richiesta la sessione si chiude, la richiesta successiva la trova aperta.
+            $this->app->closeSession();
+            $this->session->reopen();
+        }
     }
 
     /** Cartella dati temporanea dell'installazione di prova (con uploads/). */
