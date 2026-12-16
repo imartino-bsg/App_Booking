@@ -54,12 +54,6 @@ final class ErrorResponses
             : $this->page(self::NOT_ALLOWED_PAGE, self::TO_HOME, '/', 405);
     }
 
-    /** Percorso relativo all'app: /api/... e /admin/api/... rispondono in JSON. */
-    public static function isApi(string $path): bool
-    {
-        return str_starts_with($path, '/api/') || str_starts_with($path, '/admin/api/');
-    }
-
     private function page(string $heading, string $linkText, string $link, int $status): Response
     {
         $content = $this->view->render('errors/message', [

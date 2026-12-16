@@ -71,8 +71,11 @@ final class ErrorPage
         ]))->withSecurityHeaders();
     }
 
-    /** Percorso relativo all'app (senza la sottocartella): /api/... e /admin/api/... rispondono in JSON. */
-    private static function isApi(string $path): bool
+    /**
+     * Percorso relativo all'app (senza la sottocartella): /api/... e /admin/api/... rispondono in JSON.
+     * Unica regola, usata anche dalle risposte 404/405 dell'app.
+     */
+    public static function isApi(string $path): bool
     {
         return str_starts_with($path, '/api/') || str_starts_with($path, '/admin/api/');
     }

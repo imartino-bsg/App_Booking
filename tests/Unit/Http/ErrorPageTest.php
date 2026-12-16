@@ -109,4 +109,13 @@ final class ErrorPageTest extends TestCase
         $this->assertStringContainsString('Si è verificato un errore. Riprova tra poco.', $body);
         $this->assertStringNotContainsString('memory', $body);
     }
+
+    public function test_is_api_is_the_single_rule_for_json_paths(): void
+    {
+        $this->assertTrue(ErrorPage::isApi('/api/slots'));
+        $this->assertTrue(ErrorPage::isApi('/admin/api/day'));
+        $this->assertFalse(ErrorPage::isApi('/admin/apix'));
+        $this->assertFalse(ErrorPage::isApi('/prenota'));
+        $this->assertFalse(method_exists(\App\Web\ErrorResponses::class, 'isApi'), 'una sola definizione');
+    }
 }

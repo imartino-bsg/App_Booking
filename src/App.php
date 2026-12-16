@@ -19,6 +19,7 @@ use App\Customers\CustomerRepository;
 use App\Config\InstallConfig;
 use App\Config\Settings;
 use App\Db\Database;
+use App\Http\ErrorPage;
 use App\Http\Request;
 use App\Http\Response;
 use App\Http\Router;
@@ -76,8 +77,8 @@ final class App
         $this->basePath = Request::basePath((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
         $this->view = new View($this->root . '/templates', ['basePath' => $this->basePath]);
         $this->router = new Router(
-            fn (Request $r): Response => $this->errors()->notFound(ErrorResponses::isApi($r->path)),
-            fn (Request $r): Response => $this->errors()->methodNotAllowed(ErrorResponses::isApi($r->path)),
+            fn (Request $r): Response => $this->errors()->notFound(ErrorPage::isApi($r->path)),
+            fn (Request $r): Response => $this->errors()->methodNotAllowed(ErrorPage::isApi($r->path)),
         );
         $this->registerRoutes();
     }

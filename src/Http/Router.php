@@ -73,7 +73,13 @@ final class Router
             }
         }
 
-        return $this->pathExists($r->path) ? ($this->notAllowed)($r) : ($this->notFound)($r);
+        $allowed = $this->allowedMethods($r->path);
+        if ($allowed === []) {
+            return ($this->notFound)($r);
+        }
+        $res = ($this->notAllowed)($r);
+
+        return new Response($res->status, $res->body, $res->headers + ['Allow' => implode(', ', $allowed)]);
     }
 
     private function match(Request $r, string $method, bool $forHead = false): ?Response
@@ -98,14 +104,26 @@ final class Router
         return null;
     }
 
-    private function pathExists(string $path): bool
+    /**
+     * Metodi con una rotta per il percorso, in ordine alfabetico, per l'header Allow della 405; HEAD compare se c'è
+     * una rotta GET che lo ammette. Vuoto se il percorso non esiste.
+     * @return list<string>
+     */
+    private function allowedMethods(string $path): array
     {
+        $methods = [];
         foreach ($this->routes as $route) {
-            if (preg_match($route['regex'], $path) === 1) {
-                return true;
+            if (preg_match($route['regex'], $path) !== 1) {
+                continue;
+            }
+            $methods[$route['method']] = true;
+            if ($route['method'] === 'GET' && !$route['noHead']) {
+                $methods['HEAD'] = true;
             }
         }
+        $list = array_keys($methods);
+        sort($list);
 
-        return false;
+        return $list;
     }
 }

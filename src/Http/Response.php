@@ -69,7 +69,7 @@ final class Response
     public function allowFraming(array $origins): self
     {
         foreach ($origins as $o) {
-            if (!is_string($o) || preg_match('#^https?://[A-Za-z0-9.-]+(:\d{1,5})?$#', $o) !== 1) {
+            if (!is_string($o) || preg_match('#^https?://[A-Za-z0-9.-]+(:\d{1,5})?$#D', $o) !== 1) {
                 throw new \InvalidArgumentException('Origine non valida per frame-ancestors: ' . (is_string($o) ? $o : gettype($o)));
             }
         }

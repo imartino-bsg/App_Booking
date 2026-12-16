@@ -72,7 +72,7 @@ final class ResponseTest extends TestCase
 
     public function test_allow_framing_rejects_values_that_are_not_origins(): void
     {
-        foreach (["https://a.example; script-src *", 'https://a.example/percorso', '*', 'javascript:x', ''] as $bad) {
+        foreach (["https://a.example; script-src *", 'https://a.example/percorso', '*', 'javascript:x', '', "https://a.example\n"] as $bad) {
             try {
                 Response::html('x')->allowFraming([$bad]);
                 $this->fail("origine accettata: {$bad}");

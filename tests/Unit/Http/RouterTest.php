@@ -127,4 +127,21 @@ final class RouterTest extends TestCase
         $this->assertSame('nf /altro', $r->dispatch($this->req('GET', '/altro'))->body);
         $this->assertSame('na POST', $r->dispatch($this->req('POST', '/prenota'))->body);
     }
+
+    public function test_405_carries_allow_header_with_the_methods_of_the_path(): void
+    {
+        $r = new Router(null, static fn (Request $q): Response => Response::html('na', 405));
+        $r->add('GET', '/prenota/telefono', fn() => Response::html('get'));
+        $r->add('POST', '/prenota/telefono', fn() => Response::html('post'));
+        $r->add('DELETE', '/admin/api/blocks/{id}', fn() => Response::html('x'));
+        $this->assertSame('GET, HEAD, POST', $r->dispatch($this->req('PUT', '/prenota/telefono'))->header('Allow'));
+        $this->assertSame('DELETE', $r->dispatch($this->req('GET', '/admin/api/blocks/3'))->header('Allow'));
+    }
+
+    public function test_405_for_head_on_no_head_route_allows_only_get(): void
+    {
+        $r = new Router();
+        $r->add('GET', '/auth/google', fn() => Response::html('x'), noHead: true);
+        $this->assertSame('GET', $r->dispatch($this->req('HEAD', '/auth/google'))->header('Allow'));
+    }
 }
