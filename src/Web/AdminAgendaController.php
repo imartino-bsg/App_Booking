@@ -31,6 +31,7 @@ use App\Schedule\ScheduleRepository;
 use App\Security\AdminAuth;
 use App\Security\Csrf;
 use App\Support\Branding;
+use App\Support\DateInput;
 use App\View;
 use Closure;
 use DateTimeImmutable;
@@ -77,7 +78,7 @@ final class AdminAgendaController
             return $denied;
         }
         $today = $this->clock->now()->setTimezone($this->tz())->format('Y-m-d');
-        $date = BookingApiController::date($r->query['date'] ?? null, $this->tz());
+        $date = DateInput::day($r->query['date'] ?? null, $this->tz());
         $csrf = $this->csrf->token();
         $services = array_map(static fn (Service $s): array => [
             'id' => $s->id,
@@ -106,7 +107,7 @@ final class AdminAgendaController
         if ($denied = ($this->guard)($r)) {
             return $denied;
         }
-        $date = BookingApiController::date($r->query['date'] ?? null, $this->tz());
+        $date = DateInput::day($r->query['date'] ?? null, $this->tz());
         if ($date === null) {
             return Response::json(['error' => 'Data non valida.'], 422);
         }

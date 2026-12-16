@@ -40,6 +40,9 @@ button.secondary {
 .summary dt { font-weight: 600; color: #4b5563; }
 .summary dd { margin: 0; }
 
+/* Link di testo nelle schede: area di tocco di almeno 44px anche se la riga è più bassa. */
+a.text-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .25rem; margin-left: -.25rem; }
+
 label.check { display: flex; gap: .6rem; align-items: flex-start; font-weight: 400; min-height: 44px; }
 label.check input { width: 1.4rem; height: 1.4rem; margin: .1rem 0 0; flex: none; }
 

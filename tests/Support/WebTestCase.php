@@ -87,6 +87,7 @@ abstract class WebTestCase extends DbTestCase
     {
         ini_set('error_log', (string) $this->oldErrorLog);
         self::removeTree($this->dataDir);
+        parent::tearDown();
     }
 
     /**

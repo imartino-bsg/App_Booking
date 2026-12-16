@@ -181,6 +181,10 @@ final class BookingApiTest extends WebTestCase
             'giorni senza from' => ['/api/days?services={taglio}&operator=any'],
             'giorni con from errato' => ['/api/days?services={taglio}&operator=any&from=domani'],
             'giorni servizio disattivato' => ['/api/days?services={piega}&operator=any&from=2026-12-16'],
+            'giorni zero' => ['/api/days?services={taglio}&operator=any&from=2026-12-16&days=0'],
+            'giorni non numerici' => ['/api/days?services={taglio}&operator=any&from=2026-12-16&days=abc'],
+            'giorni negativi' => ['/api/days?services={taglio}&operator=any&from=2026-12-16&days=-3'],
+            'giorni array' => ['/api/days?services={taglio}&operator=any&from=2026-12-16&days[]=3'],
         ];
     }
 
@@ -204,5 +208,16 @@ final class BookingApiTest extends WebTestCase
         ['taglio' => $taglio, 'marco' => $marco] = $this->ids;
         (new OperatorRepository(self::$db))->setActive($marco, false);
         $this->json($this->request('GET', "/api/slots?services=$taglio&operator=$marco&date=2026-12-16"), 422);
+    }
+
+    public function test_days_for_service_without_capable_operator_are_all_unavailable(): void
+    {
+        // Servizio attivo ma nessun operatore attivo lo sa fare: nessuna query di disponibilità, tutti i giorni chiusi.
+        $barba = (new ServiceRepository(self::$db))->save(new \App\Catalog\Service(null, 'Uomo', 'Barba', 20, 1000, true, 4));
+        $data = $this->json($this->request('GET', "/api/days?services=$barba&operator=any&from=2026-12-16&days=7"));
+        $this->assertCount(7, $data['days']);
+        $this->assertSame('2026-12-16', $data['days'][0]['date']);
+        $this->assertSame([false], array_values(array_unique(array_column($data['days'], 'available'))));
+        $this->assertSame([], $this->json($this->request('GET', "/api/slots?services=$barba&operator=any&date=2026-12-16"))['slots']);
     }
 }

@@ -7,8 +7,10 @@ namespace Tests\Integration\Web;
 use App\Booking\BookingRequest;
 use App\Customers\Customer;
 use App\Customers\CustomerRepository;
+use App\Db\Database;
 use DateTimeImmutable;
 use DateTimeZone;
+use Tests\Support\RacingPdo;
 use Tests\Support\WebTestCase;
 
 final class BookingFlowTest extends WebTestCase
@@ -217,6 +219,52 @@ final class BookingFlowTest extends WebTestCase
         $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM customers'));
     }
 
+    public function test_phone_step_duplicate_key_race_rereads_customer_registered_by_other_tab(): void
+    {
+        // L'altra scheda inserisce lo stesso account Google tra il controllo e l'INSERT: il nostro INSERT
+        // fallisce con 1062 (chiave duplicata su google_sub) e il controller rilegge il cliente vincente.
+        $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        $winner = null;
+        $pdo->raceBeforeInsert('customers', function () use (&$winner): void {
+            $winner = $this->customer('Anna Bianchi', '+393331234567', 'g-1');
+        });
+        $this->app()->useCustomers(new CustomerRepository(new Database($pdo)));
+
+        $this->session()->set('pending_google', ['sub' => 'g-1', 'email' => 'anna@x.it', 'name' => 'Anna']);
+        $r = $this->request('POST', '/prenota/telefono', ['phone' => '3331234567', 'privacy' => '1', '_csrf' => $this->csrf()]);
+        $this->assertNotNull($winner, 'la corsa simulata deve essere avvenuta');
+        $this->assertSame(302, $r->status);
+        $this->assertSame('/account', $r->headers['Location']);
+        $this->assertSame($winner->id, $this->app()->customerAuth()->current()?->id);
+        $this->assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM customers'));
+    }
+
+    public function test_phone_step_rethrows_other_database_errors(): void
+    {
+        $pdo = new RacingPdo(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        $pdo->raceBeforeInsert('customers', static function (): void {
+            $e = new \PDOException('Deadlock simulato');
+            $e->errorInfo = ['40001', 1213, 'Deadlock simulato'];
+            throw $e;
+        });
+        $this->app()->useCustomers(new CustomerRepository(new Database($pdo)));
+        $this->session()->set('pending_google', ['sub' => 'g-1', 'email' => 'anna@x.it', 'name' => 'Anna']);
+
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('Deadlock simulato');
+        $this->request('POST', '/prenota/telefono', ['phone' => '3331234567', 'privacy' => '1', '_csrf' => $this->csrf()]);
+    }
+
+    public function test_change_choice_link_has_touch_size_class(): void
+    {
+        $this->loginCustomer($this->customer());
+        $this->pending([$this->ids['taglio']], $this->ids['giulia']);
+        $r = $this->request('GET', '/prenota/conferma');
+        $this->assertStringContainsString('<a class="text-link" href="/prenota">Cambia scelta</a>', $r->body);
+        $css = (string) file_get_contents(__DIR__ . '/../../../assets/css/public.css');
+        $this->assertMatchesRegularExpression('/a\.text-link\s*\{[^}]*display:\s*inline-flex;[^}]*min-height:\s*44px;/', $css);
+    }
+
     public function test_phone_step_without_identity_redirects(): void
     {
         $this->assertSame('/prenota', $this->request('GET', '/prenota/telefono')->headers['Location']);
@@ -363,7 +411,7 @@ final class BookingFlowTest extends WebTestCase
         $done = $this->request('GET', $location);
         $this->assertSame(200, $done->status);
         foreach (['Prenotazione confermata', 'Taglio donna', 'Giulia', 'mercoledì 16 dicembre 2026', '10:00', 'Aggiungi al calendario',
-            'href="/account/appuntamenti/' . $id . '.ics"', 'Le mie prenotazioni', 'href="/account"'] as $text) {
+            'href="/account/appuntamenti/' . $id . '.ics"', '<a class="text-link" href="/account">Le mie prenotazioni</a>'] as $text) {
             $this->assertStringContainsString($text, $done->body);
         }
 

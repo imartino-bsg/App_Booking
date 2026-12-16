@@ -295,6 +295,21 @@ final class App
         return $this->service('httpClient', fn () => new CurlHttpClient());
     }
 
+    /**
+     * Sostituisce l'archivio clienti (test, per esempio con un PDO che simula una corsa tra due richieste): i servizi
+     * e i controller già costruiti con quello precedente vengono rifatti.
+     */
+    public function useCustomers(CustomerRepository $c): void
+    {
+        unset($this->services['customerAuth'], $this->services['bookingService']);
+        foreach (array_keys($this->services) as $name) {
+            if (str_ends_with($name, 'Controller')) {
+                unset($this->services[$name]);
+            }
+        }
+        $this->services['customers'] = $c;
+    }
+
     /** Sostituisce il client HTTP verso Google (test); provider e controller già costruiti vengono rifatti. */
     public function useHttpClient(HttpClient $c): void
     {

@@ -23,6 +23,7 @@ use App\Http\Response;
 use App\Security\Csrf;
 use App\Security\Session;
 use App\Support\Branding;
+use App\Support\DateInput;
 use App\Support\ItalianDate;
 use App\View;
 use Closure;
@@ -89,7 +90,7 @@ final class BookingController
         }
         $services = $r->body['services'] ?? null;
         $sel = is_array($services) ? $this->selection->resolve($services, $r->body['operator'] ?? null) : null;
-        $date = BookingApiController::date($r->body['date'] ?? null, $this->clock->now()->getTimezone());
+        $date = DateInput::day($r->body['date'] ?? null, $this->clock->now()->getTimezone());
         $time = $r->body['time'] ?? null;
         if ($sel === null || $sel['candidateIds'] === [] || $date === null
             || !is_string($time) || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time) !== 1) {

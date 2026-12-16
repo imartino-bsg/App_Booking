@@ -243,7 +243,7 @@ final class AccountController
 
     private function message(string $title, string $text, int $status): Response
     {
-        $content = '<section class="card auth-card"><h1>' . View::e($text) . '</h1><p><a href="'
+        $content = '<section class="card auth-card"><h1>' . View::e($text) . '</h1><p><a class="text-link" href="'
             . View::e($this->basePath . self::ACCOUNT) . '">Le mie prenotazioni</a></p></section>';
 
         return $this->layout($title, $content, $status);

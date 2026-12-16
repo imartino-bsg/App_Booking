@@ -12,6 +12,7 @@ use App\Catalog\OperatorRepository;
 use App\Catalog\ServiceRepository;
 use App\Customers\PhoneNumber;
 use App\Schedule\Closure;
+use App\Support\DateInput;
 use DateTimeZone;
 
 /**
@@ -66,7 +67,7 @@ final class AgendaInput
             }
         }
 
-        $day = BookingApiController::date($in['date'] ?? null, $this->tz);
+        $day = DateInput::day($in['date'] ?? null, $this->tz);
         if ($day === null) {
             $errors['date'] = 'Data non valida.';
         }
@@ -147,7 +148,7 @@ final class AgendaInput
             }
         }
 
-        $day = BookingApiController::date($in['date'] ?? null, $this->tz);
+        $day = DateInput::day($in['date'] ?? null, $this->tz);
         if ($day === null) {
             $errors['date'] = 'Data non valida.';
         }

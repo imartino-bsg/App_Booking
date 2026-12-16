@@ -5,5 +5,5 @@
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <button type="submit" class="primary wide">Prenota</button>
     </form>
-    <p><a href="<?= $e($basePath) ?>/prenota">Cambia scelta</a></p>
+    <p><a class="text-link" href="<?= $e($basePath) ?>/prenota">Cambia scelta</a></p>
 </section>

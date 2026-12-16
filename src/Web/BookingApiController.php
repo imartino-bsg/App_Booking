@@ -16,6 +16,7 @@ use App\Config\Settings;
 use App\Http\Request;
 use App\Http\Response;
 use App\Schedule\DayContextLoader;
+use App\Support\DateInput;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -70,7 +71,7 @@ final class BookingApiController
         if ($sel === null) {
             return self::error('Servizi o operatore non validi.');
         }
-        $from = self::date($r->query['from'] ?? null, $this->tz());
+        $from = DateInput::day($r->query['from'] ?? null, $this->tz());
         if ($from === null) {
             return self::error('Data non valida.');
         }
@@ -105,7 +106,7 @@ final class BookingApiController
         if ($sel === null) {
             return self::error('Servizi o operatore non validi.');
         }
-        $date = self::date($r->query['date'] ?? null, $this->tz());
+        $date = DateInput::day($r->query['date'] ?? null, $this->tz());
         if ($date === null) {
             return self::error('Data non valida.');
         }
@@ -115,17 +116,6 @@ final class BookingApiController
             'start' => $s->start->format('H:i'),
             'end' => $s->end->format('H:i'),
         ], $slots)]);
-    }
-
-    /** Data YYYY-MM-DD valida alla mezzanotte del fuso del salone, altrimenti null. */
-    public static function date(mixed $raw, DateTimeZone $tz): ?DateTimeImmutable
-    {
-        if (!is_string($raw) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) !== 1) {
-            return null;
-        }
-        $d = DateTimeImmutable::createFromFormat('!Y-m-d', $raw, $tz);
-
-        return $d !== false && $d->format('Y-m-d') === $raw ? $d : null;
     }
 
     /** @param list<int> $operatorIds @return array<Slot> */
