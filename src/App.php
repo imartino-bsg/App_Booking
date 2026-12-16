@@ -406,6 +406,11 @@ final class App
 
     public function handle(Request $r): Response
     {
+        return $this->route($r)->withSecurityHeaders();
+    }
+
+    private function route(Request $r): Response
+    {
         $isInstall = $r->path === '/install' || str_starts_with($r->path, '/install/');
         if ($this->config->isInstalled() && $isInstall) {
             return $this->errors()->notFound();

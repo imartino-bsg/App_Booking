@@ -18,9 +18,15 @@ require __DIR__ . '/vendor/autoload.php';
 $app = null;
 $installed = false;
 $path = '/';
+// Errori fatali che non sono eccezioni (memoria o tempo esauriti): stessa pagina 500, se non è già partito niente.
+App\Http\ErrorPage::registerFatalHandler(static function () use (&$path): string {
+    return $path;
+});
+$method = 'GET';
 try {
     $request = App\Http\Request::fromGlobals();
     $path = $request->path;
+    $method = $request->method;
     $config = App\Config\InstallConfig::load(__DIR__ . '/data/config.php');
     $app = new App\App($config, __DIR__);
     $response = $app->handle($request);
@@ -33,28 +39,19 @@ try {
 }
 
 // Il visitatore deve avere la pagina subito: chiudiamo la connessione prima del pseudo-cron.
-$canFinish = function_exists('fastcgi_finish_request');
+$delivery = App\Http\Delivery::fromEnvironment();
 if ($installed) {
     ignore_user_abort(true);
-    if (!$canFinish) {
-        $response = new App\Http\Response($response->status, $response->body, $response->headers + [
-            'Connection' => 'close',
-            'Content-Length' => (string) strlen($response->body),
-        ]);
-    }
+    $response = $delivery->prepare($response, $method);
 }
 $response->send();
 
 if ($installed && $app !== null) {
     try {
-        if ($canFinish) {
-            fastcgi_finish_request();
-        } else {
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-        }
+        $delivery->finish();
+        // Il limite di tempo dell'hosting (spesso 30 s) vale anche dopo la risposta: i promemoria via SMTP ne
+        // chiedono di più. Alcuni hosting disabilitano set_time_limit: in quel caso resta il limite del server.
+        @set_time_limit(120);
         $app->pseudoCron()->maybeRun($app->clock()->now());
     } catch (Throwable $e) {
         error_log('Pseudo-cron: ' . $e->getMessage());

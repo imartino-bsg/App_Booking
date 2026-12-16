@@ -52,6 +52,25 @@ final class AppTest extends TestCase
         $this->assertSame(404, $this->installed()->handle(new Request('GET', '/nope'))->status);
     }
 
+    public function test_every_response_has_security_headers(): void
+    {
+        $app = $this->notInstalled();
+        $app->router()->add('GET', '/install', fn () => Response::html('<p>ok</p>'));
+        $app->router()->add('GET', '/install/dati', fn () => Response::json(['ok' => true]));
+        $app->router()->add('GET', '/install/vecchia', fn () => new Response(200, 'x', ['X-Frame-Options' => 'DENY']));
+        foreach ([
+            $app->handle(new Request('GET', '/install')),
+            $app->handle(new Request('GET', '/install/dati')),
+            $app->handle(new Request('GET', '/prenota')), // redirect alla procedura guidata
+            $this->installed()->handle(new Request('GET', '/nope')),
+        ] as $res) {
+            $this->assertSame('SAMEORIGIN', $res->headers['X-Frame-Options'] ?? null);
+            $this->assertSame('nosniff', $res->headers['X-Content-Type-Options'] ?? null);
+            $this->assertSame('same-origin', $res->headers['Referrer-Policy'] ?? null);
+        }
+        $this->assertSame('DENY', $app->handle(new Request('GET', '/install/vecchia'))->headers['X-Frame-Options'], 'un valore più restrittivo del controller resta');
+    }
+
     public function test_not_installed_redirects_to_install(): void
     {
         $res = $this->notInstalled()->handle(new Request('GET', '/prenota'));

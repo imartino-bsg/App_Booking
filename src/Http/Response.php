@@ -6,6 +6,13 @@ namespace App\Http;
 
 final class Response
 {
+    /** Header di sicurezza di ogni risposta: niente pagine dentro iframe di altri siti, niente MIME sniffing, referrer solo interno. */
+    public const SECURITY_HEADERS = [
+        'X-Frame-Options' => 'SAMEORIGIN',
+        'X-Content-Type-Options' => 'nosniff',
+        'Referrer-Policy' => 'same-origin',
+    ];
+
     /** @param array<string,string> $headers */
     public function __construct(
         public readonly int $status = 200,
@@ -32,6 +39,12 @@ final class Response
     public static function redirect(string $to, int $status = 302): self
     {
         return new self($status, '', ['Location' => $to]);
+    }
+
+    /** Aggiunge gli header di sicurezza; quelli già impostati dal controller restano. */
+    public function withSecurityHeaders(): self
+    {
+        return new self($this->status, $this->body, $this->headers + self::SECURITY_HEADERS);
     }
 
     public function send(): void
