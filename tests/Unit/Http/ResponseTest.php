@@ -41,4 +41,44 @@ final class ResponseTest extends TestCase
         $this->assertSame(['Location' => '/admin/login'], $r->headers);
         $this->assertSame(303, Response::redirect('/x', 303)->status);
     }
+
+    public function test_security_headers_do_not_duplicate_differently_cased_names(): void
+    {
+        $r = (new Response(200, 'x', ['x-frame-options' => 'DENY', 'REFERRER-POLICY' => 'no-referrer']))->withSecurityHeaders();
+        $this->assertSame(
+            ['x-frame-options' => 'DENY', 'REFERRER-POLICY' => 'no-referrer', 'X-Content-Type-Options' => 'nosniff'],
+            $r->headers,
+        );
+    }
+
+    public function test_allow_framing_replaces_x_frame_options_with_frame_ancestors(): void
+    {
+        $r = Response::html('widget')
+            ->allowFraming(['https://www.salone-rosa.it', 'https://salone-rosa.it'])
+            ->withSecurityHeaders();
+        $this->assertSame("frame-ancestors 'self' https://www.salone-rosa.it https://salone-rosa.it", $r->headers['Content-Security-Policy']);
+        $this->assertArrayNotHasKey('X-Frame-Options', $r->headers);
+        $this->assertSame('nosniff', $r->headers['X-Content-Type-Options']);
+        $this->assertSame('same-origin', $r->headers['Referrer-Policy']);
+    }
+
+    public function test_allow_framing_drops_an_existing_x_frame_options_and_extends_existing_csp(): void
+    {
+        $r = (new Response(200, 'x', ['X-Frame-Options' => 'SAMEORIGIN', 'content-security-policy' => "default-src 'self'"]))
+            ->allowFraming(['https://a.example'])
+            ->withSecurityHeaders();
+        $this->assertSame(['content-security-policy' => "default-src 'self'; frame-ancestors 'self' https://a.example"], array_diff_key($r->headers, ['X-Content-Type-Options' => 1, 'Referrer-Policy' => 1]));
+    }
+
+    public function test_allow_framing_rejects_values_that_are_not_origins(): void
+    {
+        foreach (["https://a.example; script-src *", 'https://a.example/percorso', '*', 'javascript:x', ''] as $bad) {
+            try {
+                Response::html('x')->allowFraming([$bad]);
+                $this->fail("origine accettata: {$bad}");
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }
