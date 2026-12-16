@@ -7,7 +7,12 @@ namespace App\Config;
 use App\Db\Database;
 use InvalidArgumentException;
 
-/** Impostazioni del titolare (tabella settings). Non apre transazioni proprie. */
+/**
+ * Impostazioni del titolare (tabella settings). Non apre transazioni proprie.
+ * Cache per richiesta: la prima lettura carica tutte le chiavi con una sola query; set() la svuota. Dentro una
+ * transazione si legge sempre dal database senza riempire la cache, così un rollback non lascia valori mai
+ * salvati. fresh() rilegge dal database (es. dentro un lock).
+ */
 final class Settings
 {
     public const DEFAULTS = [
@@ -28,6 +33,9 @@ final class Settings
         'cron_last_run' => '',
     ];
 
+    /** @var array<string,string>|null tutte le chiavi, valori salvati sopra i predefiniti */
+    private ?array $cache = null;
+
     public function __construct(private readonly Database $db)
     {
     }
@@ -35,9 +43,17 @@ final class Settings
     public function get(string $name): string
     {
         $this->assertKnown($name);
-        $value = $this->db->value('SELECT value FROM settings WHERE name = ?', [$name]);
 
-        return $value === null ? self::DEFAULTS[$name] : (string) $value;
+        return $this->all()[$name];
+    }
+
+    /** Valore riletto dal database, ignorando la cache (che viene ricaricata). */
+    public function fresh(string $name): string
+    {
+        $this->assertKnown($name);
+        $this->cache = null;
+
+        return $this->get($name);
     }
 
     public function int(string $name): int
@@ -52,16 +68,23 @@ final class Settings
             'INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
             [$name, $value]
         );
+        $this->cache = null;
     }
 
     /** @return array<string,string> */
     public function all(): array
     {
+        if ($this->cache !== null && !$this->db->pdo()->inTransaction()) {
+            return $this->cache;
+        }
         $out = self::DEFAULTS;
         foreach ($this->db->all('SELECT name, value FROM settings') as $row) {
             if (array_key_exists($row['name'], $out)) {
                 $out[$row['name']] = (string) $row['value'];
             }
+        }
+        if (!$this->db->pdo()->inTransaction()) {
+            $this->cache = $out;
         }
 
         return $out;

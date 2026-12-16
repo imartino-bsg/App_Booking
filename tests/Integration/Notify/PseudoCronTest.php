@@ -66,6 +66,15 @@ final class PseudoCronTest extends DbTestCase
         $this->assertTrue($this->cron->maybeRun($this->now()->modify('+301 seconds')));
     }
 
+    public function test_recheck_inside_lock_sees_a_run_finished_by_another_request(): void
+    {
+        $this->assertSame('', $this->settings->get('cron_last_run')); // letto (e messo in cache) prima del lock
+        (new Settings(self::$db))->set('cron_last_run', (string) ($this->now()->getTimestamp() - 10)); // l'altra richiesta
+
+        $this->assertFalse($this->cron->maybeRun($this->now()));
+        $this->assertSame((string) ($this->now()->getTimestamp() - 10), $this->settings->fresh('cron_last_run'));
+    }
+
     public function test_lock_is_released_after_run(): void
     {
         $this->cron->maybeRun($this->now());

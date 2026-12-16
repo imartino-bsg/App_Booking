@@ -28,8 +28,8 @@ final class PseudoCron
             return false;
         }
 
-        // seconda verifica dentro il lock: un'altra richiesta puo' essere appena finita
-        return $this->locked(false, $now, fn () => !$this->isRecent($now)) !== null;
+        // seconda verifica dentro il lock, sul valore riletto dal database: un'altra richiesta puo' essere appena finita
+        return $this->locked(false, $now, fn () => !$this->isRecent($now, true)) !== null;
     }
 
     /**
@@ -67,9 +67,9 @@ final class PseudoCron
         }
     }
 
-    private function isRecent(DateTimeImmutable $now): bool
+    private function isRecent(DateTimeImmutable $now, bool $fresh = false): bool
     {
-        $last = (int) $this->settings->get('cron_last_run');
+        $last = (int) ($fresh ? $this->settings->fresh('cron_last_run') : $this->settings->get('cron_last_run'));
 
         return $last > 0 && $now->getTimestamp() - $last < $this->intervalSeconds;
     }
