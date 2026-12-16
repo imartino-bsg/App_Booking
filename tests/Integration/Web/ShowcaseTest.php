@@ -202,4 +202,79 @@ final class ShowcaseTest extends WebTestCase
         sort($sorted);
         $this->assertSame($sorted, $pos);
     }
+
+    public function test_hours_pair_each_day_with_its_own_text(): void
+    {
+        $schedule = new ScheduleRepository(self::$db);
+        $schedule->saveOpeningHours([
+            new \App\Catalog\WeeklyRange(2, '09:00', '13:00'),
+            new \App\Catalog\WeeklyRange(2, '15:00', '19:00'),
+            new \App\Catalog\WeeklyRange(6, '08:30', '12:30'),
+        ]);
+        $html = $this->home();
+        $this->assertMatchesRegularExpression('#<dt>Lunedì</dt>\s*<dd>Chiuso</dd>#', $html);
+        $this->assertMatchesRegularExpression('#<dt>Martedì</dt>\s*<dd>09:00 – 13:00 · 15:00 – 19:00</dd>#', $html);
+        $this->assertMatchesRegularExpression('#<dt>Mercoledì</dt>\s*<dd>Chiuso</dd>#', $html);
+        $this->assertMatchesRegularExpression('#<dt>Sabato</dt>\s*<dd>08:30 – 12:30</dd>#', $html);
+        $this->assertMatchesRegularExpression('#<dt>Domenica</dt>\s*<dd>Chiuso</dd>#', $html);
+    }
+
+    public function test_meta_description_is_cut_on_characters_and_has_compressed_spaces(): void
+    {
+        $this->set('salon_description', "Salone   di\n\nbellezza\t" . str_repeat('è', 200));
+        $html = $this->home();
+        $expected = mb_substr('Salone di bellezza ' . str_repeat('è', 200), 0, 155);
+        $this->assertSame(155, mb_strlen($expected));
+        $this->assertStringContainsString('<meta name="description" content="' . $expected . '">', $html);
+        $this->assertStringContainsString('<meta property="og:description" content="' . $expected . '">', $html);
+        $this->assertTrue(mb_check_encoding($html, 'UTF-8'));
+        // Nel testo della pagina gli a capo restano.
+        $this->assertStringContainsString('Salone   di<br />', $html);
+    }
+
+    public function test_closure_window_is_30_days_from_now(): void
+    {
+        // Ora fissa: 15/12/2026 08:00; il limite è il 14/01/2027 alle 08:00, escluso.
+        $schedule = new ScheduleRepository(self::$db);
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2027-01-14 07:00'), new DateTimeImmutable('2027-01-14 09:00'), 'Dentro'));
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2027-01-14 08:00'), new DateTimeImmutable('2027-01-15 00:00'), 'Fuori'));
+        $html = $this->home();
+        $this->assertStringContainsString('Dentro', $html);
+        $this->assertStringNotContainsString('Fuori', $html);
+    }
+
+    public function test_ongoing_closure_is_shown_and_ended_one_is_not(): void
+    {
+        $schedule = new ScheduleRepository(self::$db);
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2026-12-14 00:00'), new DateTimeImmutable('2026-12-17 00:00'), 'In corso'));
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2026-12-14 00:00'), new DateTimeImmutable('2026-12-15 08:00'), 'Finita'));
+        $html = $this->home();
+        $this->assertStringContainsString('Chiuso dal lunedì 14 dicembre 2026 al mercoledì 16 dicembre 2026', $html);
+        $this->assertStringContainsString('In corso', $html);
+        $this->assertStringNotContainsString('Finita', $html);
+    }
+
+    public function test_partial_day_closure_shows_hours(): void
+    {
+        $schedule = new ScheduleRepository(self::$db);
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2026-12-24 14:00'), new DateTimeImmutable('2026-12-24 18:30'), 'Vigilia'));
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2026-12-31 15:00'), new DateTimeImmutable('2027-01-01 00:00'), null));
+        $schedule->addClosure(new Closure(null, null, new DateTimeImmutable('2027-01-04 12:00'), new DateTimeImmutable('2027-01-06 10:00'), null));
+        $html = $this->home();
+        $this->assertStringContainsString('Chiuso giovedì 24 dicembre 2026 dalle 14:00 alle 18:30', $html);
+        $this->assertStringContainsString('Chiuso giovedì 31 dicembre 2026 dalle 15:00 alle 24:00', $html);
+        $this->assertStringContainsString('Chiuso dal lunedì 4 gennaio 2027 alle 12:00 al mercoledì 6 gennaio 2027 alle 10:00', $html);
+    }
+
+    public function test_book_now_is_fixed_only_on_narrow_screens(): void
+    {
+        $css = (string) file_get_contents(__DIR__ . '/../../../assets/css/public.css');
+        // Fuori dalle media query la barra non è fissa e il piè di pagina non ha lo spazio extra.
+        $outside = (string) preg_replace('#@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}#', '', $css);
+        $this->assertDoesNotMatchRegularExpression('#\.book-now\s*\{[^}]*position:\s*fixed#', $outside);
+        $this->assertDoesNotMatchRegularExpression('#\.showcase-footer\s*\{[^}]*padding-bottom#', $outside);
+        $this->assertSame(1, preg_match('#@media \(max-width: 39\.99rem\)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}#', $css, $m), 'media query per i telefoni');
+        $this->assertMatchesRegularExpression('#\.book-now\s*\{[^}]*position:\s*fixed#', $m[1]);
+        $this->assertMatchesRegularExpression('#\.showcase-footer\s*\{[^}]*padding-bottom#', $m[1]);
+    }
 }

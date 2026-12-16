@@ -113,12 +113,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .showcase h3 { font-size: 1rem; margin: 1rem 0 .25rem; color: #4b5563; }
 .showcase .about p { margin: 1rem 0 0; line-height: 1.55; }
 
-/* Su telefono il pulsante resta fisso in basso; il piè di pagina ha spazio sotto per non finirci dietro. */
-.book-now {
-    position: fixed; left: 1rem; right: 1rem; bottom: 1rem; z-index: 10;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, .3); border: 2px solid var(--color-accent, #d4a373);
-}
-.showcase-footer { padding-bottom: 5.5rem; }
+/* Su schermo largo il pulsante sta nella pagina, sotto la foto; su telefono è fisso in basso (media query in fondo). */
+.showcase .book-now { display: flex; width: 20rem; max-width: 100%; margin: 1.25rem auto 0; border: 2px solid var(--color-accent, #d4a373); }
 
 .service-list, .team-list, .contact-links { list-style: none; margin: 0; padding: 0; }
 .service-list li {
@@ -142,6 +138,11 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .showcase-footer { margin-top: 2rem; text-align: center; color: #4b5563; font-size: .9rem; }
 .showcase-footer a { display: inline-block; padding: .75rem .5rem; color: inherit; }
 
-@media (min-width: 40rem) {
-    .book-now { left: 50%; right: auto; width: 20rem; transform: translateX(-50%); }
+/* Solo su telefono il pulsante resta fisso in basso; il piè di pagina ha spazio sotto per non finirci dietro. */
+@media (max-width: 39.99rem) {
+    .showcase .book-now {
+        position: fixed; left: 1rem; right: 1rem; bottom: 1rem; z-index: 10;
+        width: auto; margin: 0; box-shadow: 0 4px 14px rgba(0, 0, 0, .3);
+    }
+    .showcase-footer { padding-bottom: 5.5rem; }
 }

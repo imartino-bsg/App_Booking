@@ -42,7 +42,8 @@ final class ShowcaseController
         $s = $this->settings;
         $title = $this->branding->salonName() . ' – Prenota online';
         $description = trim($s->get('salon_description'));
-        $summary = mb_substr($description, 0, self::DESCRIPTION_LENGTH);
+        // Nella meta description niente a capo né spazi ripetuti; il taglio conta i caratteri, non i byte.
+        $summary = trim(mb_substr((string) preg_replace('/\s+/u', ' ', $description), 0, self::DESCRIPTION_LENGTH));
         $hero = trim($s->get('hero_photo'));
 
         $meta = [['property', 'og:title', $title]];
@@ -129,6 +130,29 @@ final class ShowcaseController
         return $out;
     }
 
+    /**
+     * "Chiuso <giorno>" o "Chiuso dal <giorno> al <giorno>" per giornate intere; con un orario che non è la
+     * mezzanotte compaiono le ore ("dalle 14:00 alle 18:00"). La fine è esclusiva: mezzanotte appartiene al giorno dopo.
+     */
+    private static function closureText(\DateTimeImmutable $start, \DateTimeImmutable $end): string
+    {
+        $last = $end->modify('-1 second');
+        $sameDay = $start->format('Y-m-d') === $last->format('Y-m-d');
+        $wholeDays = $start->format('H:i') === '00:00' && $end->format('H:i') === '00:00';
+        $endTime = $end->format('H:i') === '00:00' ? '24:00' : $end->format('H:i');
+        if ($wholeDays) {
+            return $sameDay
+                ? 'Chiuso ' . ItalianDate::long($start)
+                : 'Chiuso dal ' . ItalianDate::long($start) . ' al ' . ItalianDate::long($last);
+        }
+        if ($sameDay) {
+            return 'Chiuso ' . ItalianDate::long($start) . ' dalle ' . $start->format('H:i') . ' alle ' . $endTime;
+        }
+
+        return 'Chiuso dal ' . ItalianDate::long($start) . ' alle ' . $start->format('H:i')
+            . ' al ' . ItalianDate::long($last) . ' alle ' . $endTime;
+    }
+
     /** @return list<array{text:string, reason:?string}> chiusure del salone nei prossimi 30 giorni */
     private function closures(): array
     {
@@ -139,13 +163,8 @@ final class ShowcaseController
             if ($c->operatorId !== null) {
                 continue;
             }
-            $first = $c->start;
-            $last = $c->end->modify('-1 second'); // la fine è esclusiva: mezzanotte appartiene al giorno dopo
-            $sameDay = $first->format('Y-m-d') === $last->format('Y-m-d');
             $out[] = [
-                'text' => $sameDay
-                    ? 'Chiuso ' . ItalianDate::long($first)
-                    : 'Chiuso dal ' . ItalianDate::long($first) . ' al ' . ItalianDate::long($last),
+                'text' => self::closureText($c->start, $c->end),
                 'reason' => $c->reason === null || trim($c->reason) === '' ? null : trim($c->reason),
             ];
         }
