@@ -623,4 +623,18 @@ final class BookingServiceTest extends DbTestCase
         $this->assertSame('10:00', $this->appointments->findById($a->id)->start->format('H:i'));
         $this->assertSame('14:30', $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:30'), true)->start->format('H:i'));
     }
+
+    public function test_salon_move_records_when_the_start_changed(): void
+    {
+        // U3: il momento dello spostamento riarma il promemoria (ReminderScheduler).
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->clock->set('2026-12-15 09:10:00');
+        $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', name: 'Anna Bianchi'), false);
+        $this->assertNull(self::$db->value('SELECT rescheduled_at FROM appointments WHERE id = ?', [$a->id]));
+
+        $this->clock->set('2026-12-15 09:20:00');
+        $moved = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 11:00', name: 'Anna Bianchi'), false);
+        $this->assertSame('2026-12-15 09:20:00', $moved->rescheduledAt?->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-15 08:00:00', $moved->createdAt?->format('Y-m-d H:i:s'));
+    }
 }

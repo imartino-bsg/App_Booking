@@ -237,6 +237,8 @@ final class AppointmentRepository
             (bool) $r['send_emails'],
             $r['notes'] === null ? null : (string) $r['notes'],
             $byAppointment[(int) $r['id']] ?? [],
+            new DateTimeImmutable($r['created_at']),
+            $r['rescheduled_at'] === null ? null : new DateTimeImmutable($r['rescheduled_at']),
         ), $rows);
     }
 }

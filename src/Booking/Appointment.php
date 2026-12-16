@@ -8,7 +8,10 @@ use DateTimeImmutable;
 
 final class Appointment
 {
-    /** @param array<AppointmentService> $services */
+    /**
+     * @param array<AppointmentService> $services
+     * @param ?DateTimeImmutable $rescheduledAt ultimo cambio d'orario fatto dal salone (null se mai spostato)
+     */
     public function __construct(
         public readonly int $id,
         public readonly int $operatorId,
@@ -23,6 +26,8 @@ final class Appointment
         public readonly bool $sendEmails,
         public readonly ?string $notes,
         public readonly array $services,
+        public readonly ?DateTimeImmutable $createdAt = null,
+        public readonly ?DateTimeImmutable $rescheduledAt = null,
     ) {
     }
 }

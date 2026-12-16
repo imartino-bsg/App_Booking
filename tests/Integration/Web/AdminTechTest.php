@@ -77,7 +77,7 @@ final class AdminTechTest extends WebTestCase
 
         $this->assertSame(200, $r->status);
         $this->assertStringContainsString(trim((string) file_get_contents(__DIR__ . '/../../../VERSION')), $r->body);
-        $this->assertStringContainsString('001_schema.sql', $r->body);
+        $this->assertStringContainsString('002_promemoria.sql', $r->body);
         $this->assertStringContainsString('Invia email di prova', $r->body);
         $this->assertStringContainsString('smtp.hostinger.com', $r->body);
         $this->assertStringContainsString('https://salone.test/auth/google/callback', $r->body);

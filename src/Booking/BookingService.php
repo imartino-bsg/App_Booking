@@ -166,11 +166,12 @@ final class BookingService
                 }
             }
 
-            $this->appointments->update(
-                $id,
-                $this->manualRow($m, $range, $customerId, $name, $phone, $email),
-                $keepSnapshot ? null : $prepared['rows']
-            );
+            $row = $this->manualRow($m, $range, $customerId, $name, $phone, $email);
+            if ($range->start->format(self::FORMAT) !== $existing->start->format(self::FORMAT)) {
+                // U3: da qui si riconta la finestra del promemoria per il nuovo orario.
+                $row['rescheduled_at'] = $this->clock->now()->format(self::FORMAT);
+            }
+            $this->appointments->update($id, $row, $keepSnapshot ? null : $prepared['rows']);
 
             return $this->appointments->findById($id);
         });

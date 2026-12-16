@@ -53,8 +53,8 @@ final class MigratorTest extends TestCase
     {
         $applied = (new Migrator($this->db, __DIR__ . '/../../../migrations'))->migrate();
 
-        $this->assertSame(['001_schema.sql'], $applied);
-        $this->assertSame('001_schema.sql', $this->db->value('SELECT version FROM schema_migrations'));
+        $this->assertSame(['001_schema.sql', '002_promemoria.sql'], $applied);
+        $this->assertSame(['001_schema.sql', '002_promemoria.sql'], array_column($this->db->all('SELECT version FROM schema_migrations ORDER BY version'), 'version'));
         $this->assertSame(0, (int) $this->db->value('SELECT COUNT(*) FROM appointments'));
     }
 

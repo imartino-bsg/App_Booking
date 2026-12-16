@@ -17,13 +17,24 @@ final class ReminderScheduler
     ) {
     }
 
-    /** Passa al notificatore i promemoria dovuti; la deduplica e' di NotificationService. Restituisce quanti ne ha passati. */
+    /**
+     * Passa al notificatore i promemoria dovuti; la deduplica (per appuntamento e orario) e' di NotificationService.
+     * Restituisce quanti ne ha passati.
+     *
+     * U3: niente promemoria se l'appuntamento e' stato preso (o spostato dal salone) quando mancavano meno di
+     * reminder_hours all'inizio: basta la conferma (o l'avviso di modifica).
+     */
     public function run(DateTimeImmutable $now): int
     {
-        $to = $now->modify('+' . max(0, $this->settings->int('reminder_hours')) . ' hours');
+        $hours = max(0, $this->settings->int('reminder_hours'));
+        $to = $now->modify('+' . $hours . ' hours');
         $passed = 0;
         foreach ($this->appointments->dueForReminder($now, $to) as $a) {
             if (!$a->sendEmails || $a->customerEmail === null || trim($a->customerEmail) === '') {
+                continue;
+            }
+            $armedAt = $a->rescheduledAt ?? $a->createdAt;
+            if ($armedAt !== null && $armedAt->modify('+' . $hours . ' hours') > $a->start) {
                 continue;
             }
             $this->notifier->notify(Kind::Reminder, $a);

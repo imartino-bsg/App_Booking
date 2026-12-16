@@ -57,7 +57,7 @@ final class ReminderSchedulerTest extends DbTestCase
         @unlink($this->cfgPath);
     }
 
-    private function book(string $start, string $status = 'confirmed', int $sendEmails = 1, ?string $email = 'anna@example.com'): int
+    private function book(string $start, string $status = 'confirmed', int $sendEmails = 1, ?string $email = 'anna@example.com', string $createdAt = '2026-12-10 09:00:00'): int
     {
         $end = (new DateTimeImmutable($start))->modify('+45 minutes')->format('Y-m-d H:i:s');
 
@@ -70,13 +70,23 @@ final class ReminderSchedulerTest extends DbTestCase
             'source' => 'web',
             'status' => $status,
             'send_emails' => $sendEmails,
-            'created_at' => '2026-12-10 09:00:00',
+            'created_at' => $createdAt,
         ], [['service_id' => null, 'name' => 'Taglio', 'duration_min' => 45, 'price_from_cents' => null]]);
     }
 
-    private function now(): DateTimeImmutable
+    private function now(string $at = '2026-12-16 10:00'): DateTimeImmutable
     {
-        return new DateTimeImmutable('2026-12-16 10:00', new DateTimeZone('Europe/Rome'));
+        return new DateTimeImmutable($at, new DateTimeZone('Europe/Rome'));
+    }
+
+    /** Spostamento fatto dal salone: nuovo orario e momento dello spostamento (come BookingService::updateBySalon). */
+    private function move(int $id, string $start, string $at): void
+    {
+        self::$db->update('appointments', [
+            'start_at' => $start,
+            'end_at' => (new DateTimeImmutable($start))->modify('+45 minutes')->format('Y-m-d H:i:s'),
+            'rescheduled_at' => $at,
+        ], ['id' => $id]);
     }
 
     public function test_sends_reminder_for_appointment_within_window(): void
@@ -108,5 +118,43 @@ final class ReminderSchedulerTest extends DbTestCase
         $this->scheduler->run($this->now());
 
         $this->assertCount(1, $this->mailer->sent);
+    }
+
+    public function test_no_reminder_for_booking_created_inside_the_window(): void
+    {
+        // U3: prenotato meno di 24 ore prima → basta la conferma.
+        $this->book('2026-12-17 09:00:00', createdAt: '2026-12-16 09:30:00');
+        $this->assertSame(0, $this->scheduler->run($this->now()));
+        $this->assertCount(0, $this->mailer->sent);
+    }
+
+    public function test_reminder_for_booking_created_exactly_reminder_hours_before(): void
+    {
+        $this->book('2026-12-17 09:00:00', createdAt: '2026-12-16 09:00:00');
+        $this->assertSame(1, $this->scheduler->run($this->now()));
+    }
+
+    public function test_reminder_is_rearmed_when_the_salon_moves_the_appointment(): void
+    {
+        $id = $this->book('2026-12-17 09:00:00');
+        $this->scheduler->run($this->now());
+        $this->assertCount(1, $this->mailer->sent);
+
+        $this->move($id, '2026-12-18 09:00:00', '2026-12-16 10:30:00');
+        $this->scheduler->run($this->now('2026-12-16 11:00'));
+        $this->assertCount(1, $this->mailer->sent, 'il nuovo orario non è ancora nella finestra');
+
+        $this->scheduler->run($this->now('2026-12-17 09:30'));
+        $this->scheduler->run($this->now('2026-12-17 10:00'));
+        $this->assertCount(2, $this->mailer->sent, 'un promemoria per il nuovo orario, uno solo');
+        $this->assertStringContainsString('venerdì 18 dicembre 2026', $this->mailer->sent[1]['text']);
+    }
+
+    public function test_no_reminder_when_moved_to_a_time_inside_the_window(): void
+    {
+        $id = $this->book('2026-12-20 09:00:00');
+        $this->move($id, '2026-12-17 09:00:00', '2026-12-16 10:00:00');
+        $this->assertSame(0, $this->scheduler->run($this->now('2026-12-16 10:05')));
+        $this->assertCount(0, $this->mailer->sent);
     }
 }

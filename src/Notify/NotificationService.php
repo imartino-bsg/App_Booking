@@ -51,16 +51,18 @@ final class NotificationService implements Notifier
                 return;
             }
             $dedupe = !in_array($kind, self::REPEATABLE, true);
-            if ($dedupe && $this->log->alreadySent($a->id, $kind, $channel->name())) {
+            // Il promemoria è legato all'orario: se il salone sposta l'appuntamento, ne parte uno per il nuovo orario (U3).
+            $ref = $kind === Kind::Reminder ? $a->start->format('Y-m-d H:i') : '';
+            if ($dedupe && $this->log->alreadySent($a->id, $kind, $channel->name(), $ref)) {
                 return;
             }
             try {
                 $channel->send($message);
             } catch (Throwable $e) {
-                $this->log->record($a->id, $kind, $channel->name(), 'failed', $e->getMessage());
+                $this->log->record($a->id, $kind, $channel->name(), 'failed', $e->getMessage(), $ref);
                 return;
             }
-            $this->log->record($a->id, $kind, $channel->name(), 'sent', null);
+            $this->log->record($a->id, $kind, $channel->name(), 'sent', null, $ref);
         } catch (Throwable) {
             // anche un errore del log non deve risalire
         }

@@ -19,21 +19,22 @@ final class NotificationLog
     ) {
     }
 
-    public function alreadySent(int $appointmentId, Kind $k, string $channel): bool
+    /** $ref distingue invii dello stesso tipo per lo stesso appuntamento (il promemoria: l'orario di inizio). */
+    public function alreadySent(int $appointmentId, Kind $k, string $channel, string $ref = ''): bool
     {
         return $this->db->value(
-            "SELECT 1 FROM notification_log WHERE appointment_id = ? AND kind = ? AND channel = ? AND status = 'sent' LIMIT 1",
-            [$appointmentId, $k->value, $channel]
+            "SELECT 1 FROM notification_log WHERE appointment_id = ? AND kind = ? AND channel = ? AND ref = ? AND status = 'sent' LIMIT 1",
+            [$appointmentId, $k->value, $channel, $ref]
         ) !== null;
     }
 
-    /** Idempotente sulla chiave (appuntamento, tipo, canale, stato): una ripetizione aggiorna data ed errore. */
-    public function record(int $appointmentId, Kind $k, string $channel, string $status, ?string $error): void
+    /** Idempotente sulla chiave (appuntamento, tipo, canale, stato, ref): una ripetizione aggiorna data ed errore. */
+    public function record(int $appointmentId, Kind $k, string $channel, string $status, ?string $error, string $ref = ''): void
     {
         $this->db->exec(
-            'INSERT INTO notification_log (appointment_id, kind, channel, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?)
+            'INSERT INTO notification_log (appointment_id, kind, channel, ref, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE created_at = VALUES(created_at), error = VALUES(error)',
-            [$appointmentId, $k->value, $channel, $status, $error === null ? null : $this->clean($error), $this->clock->now()->format('Y-m-d H:i:s')]
+            [$appointmentId, $k->value, $channel, $ref, $status, $error === null ? null : $this->clean($error), $this->clock->now()->format('Y-m-d H:i:s')]
         );
     }
 
