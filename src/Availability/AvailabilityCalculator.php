@@ -80,7 +80,8 @@ final class AvailabilityCalculator
     }
 
     /**
-     * Inizi candidati: multipli della griglia dalla mezzanotte, costruiti sull'orologio a muro.
+     * Inizi candidati: multipli della griglia dalla mezzanotte, costruiti sull'orologio a muro; le ore saltate dal
+     * passaggio all'ora legale non sono candidati.
      *
      * @return array<DateTimeImmutable>
      */
@@ -92,6 +93,9 @@ final class AvailabilityCalculator
         $out = [];
         for (; $m < 1440; $m += $grid) {
             $start = $midnight->setTime(intdiv($m, 60), $m % 60);
+            if ($start->format('H:i') !== sprintf('%02d:%02d', intdiv($m, 60), $m % 60)) {
+                continue; // ora che non esiste (passaggio all'ora legale): setTime la sposterebbe in avanti
+            }
             if ($start < $range->start) {
                 continue;
             }

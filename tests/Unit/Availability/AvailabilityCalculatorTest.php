@@ -241,4 +241,25 @@ final class AvailabilityCalculatorTest extends TestCase
         $this->assertSame(24, count($starts));
         $this->assertSame(range(0, 23), array_map(static fn (string $h): int => (int) $h, $starts));
     }
+
+    public function test_dst_spring_forward_whole_day_skips_missing_hour_without_duplicates(): void
+    {
+        // 28 marzo 2027: alle 02:00 si passa alle 03:00, le ore 02:xx non esistono. setTime(2, 15) darebbe 03:15:
+        // quei candidati vanno scartati, altrimenti 03:xx compare due volte con l'operatore ripetuto.
+        $day = $this->day('2027-03-28', ['00:00-24:00'], [1 => ['shifts' => ['00:00-24:00'], 'busy' => [], 'count' => 0]]);
+        $slots = $this->calc->slotsFor($day, 15, $this->rules(15), $this->now('2027-03-20 08:00'));
+        $starts = $this->starts($slots);
+
+        $this->assertCount(23 * 4, $starts);
+        $this->assertSame(array_values(array_unique($starts)), $starts);
+        $this->assertSame([], array_values(array_filter($starts, static fn (string $s): bool => str_starts_with($s, '02:'))));
+        $this->assertSame(['01:45', '03:00'], [$starts[7], $starts[8]]);
+        $timestamps = array_map(static fn (Slot $s): int => $s->start->getTimestamp(), $slots);
+        $sorted = $timestamps;
+        sort($sorted);
+        $this->assertSame($sorted, $timestamps);
+        foreach ($slots as $slot) {
+            $this->assertSame([1], $slot->operatorIds);
+        }
+    }
 }
