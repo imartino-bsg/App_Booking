@@ -117,7 +117,7 @@ final class GoogleAuthController
                 'heading' => self::EXPIRED,
                 'linkText' => self::TO_HOME,
                 'linkHref' => $this->basePath . '/',
-            ], 400);
+            ], 403);
         }
         $this->auth->logout();
 

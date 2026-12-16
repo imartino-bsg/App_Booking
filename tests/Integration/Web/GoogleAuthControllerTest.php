@@ -315,7 +315,7 @@ final class GoogleAuthControllerTest extends DbTestCase
         $this->assertNull($this->session->get('google_state'));
     }
 
-    public function test_logout_with_wrong_csrf_is_400_with_message(): void
+    public function test_logout_with_wrong_csrf_is_403_with_message(): void
     {
         $app = $this->fakeApp();
         $sub = (new FakeGoogleOAuth('https://x/cb'))->identityFromCode(FakeGoogleOAuth::code('anna@x.it', 'Anna'))->sub;
@@ -323,12 +323,12 @@ final class GoogleAuthControllerTest extends DbTestCase
         $app->customerAuth()->login($repo->findById($repo->create(new Customer(null, 'Anna', 'anna@x.it', '+393331234567', $sub, null))));
 
         $r = $app->handle(new Request('POST', '/auth/logout', [], ['_csrf' => 'sbagliato']));
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
         $this->assertStringContainsString('Sessione scaduta. Ricarica la pagina e riprova.', $r->body);
         $this->assertNotNull($app->customerAuth()->current());
 
         $r = $app->handle(new Request('POST', '/auth/logout', [], ['_csrf' => ['x']]));
-        $this->assertSame(400, $r->status);
+        $this->assertSame(403, $r->status);
     }
 
     /** @return array<string,array{array<string,mixed>}> */
