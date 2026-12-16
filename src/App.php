@@ -718,6 +718,7 @@ final class App
             $this->uploads(),
             $this->root,
             $this->basePath,
+            fn (): array => $this->pendingMigrations(),
         ));
         $this->router->add('GET', '/admin/tecnico', fn (Request $r) => $tech()->show($r));
         $this->router->add('POST', '/admin/tecnico', fn (Request $r) => $tech()->save($r));

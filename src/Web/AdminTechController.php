@@ -36,6 +36,8 @@ final class AdminTechController
     /**
      * @param Closure(Request):?Response $guard accesso dell'installatore (App::requireAdmin con Role::Installer)
      * @param Closure(array<string,mixed>):Mailer $mailerFactory mailer costruito dai valori SMTP del form
+     * @param Closure():list<string> $pendingMigrations migrazioni in sospeso, calcolate una volta per richiesta
+     *        (App::pendingMigrations, la stessa lista dell'avviso nel layout)
      */
     public function __construct(
         private readonly Closure $guard,
@@ -51,6 +53,7 @@ final class AdminTechController
         private readonly Uploads $uploads,
         private readonly string $root,
         private readonly string $basePath,
+        private readonly Closure $pendingMigrations,
     ) {
     }
 
@@ -76,13 +79,15 @@ final class AdminTechController
         if (!$this->csrf->check(is_string($r->body['_csrf'] ?? null) ? $r->body['_csrf'] : null)) {
             return Response::html('Sessione scaduta. Riprova.', 403);
         }
-        $lock = 'migrate:' . (string) $this->db->value('SELECT DATABASE()');
-        if ((int) $this->db->value('SELECT GET_LOCK(?, 0)', [$lock]) !== 1) {
-            $this->session->flash(self::FLASH_ERROR, 'Aggiornamento già in corso: attendi qualche minuto e ricarica la pagina.');
-
-            return Response::redirect($this->basePath . '/admin/tecnico');
-        }
+        $lock = null;
         try {
+            $lock = self::migrateLockName((string) $this->db->value('SELECT DATABASE()'));
+            if ((int) $this->db->value('SELECT GET_LOCK(?, 0)', [$lock]) !== 1) {
+                $lock = null; // non è nostro: non va rilasciato
+                $this->session->flash(self::FLASH_ERROR, 'Aggiornamento già in corso: attendi qualche minuto e ricarica la pagina.');
+
+                return Response::redirect($this->basePath . '/admin/tecnico');
+            }
             if (function_exists('set_time_limit')) {
                 @set_time_limit(300);
             }
@@ -95,14 +100,22 @@ final class AdminTechController
             $this->session->flash(self::FLASH_ERROR, 'Aggiornamento non riuscito: i dettagli sono nel registro degli errori di PHP. '
                 . 'Le migrazioni rimaste in sospeso sono elencate qui sotto; puoi riprovare.');
         } finally {
-            try {
-                $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
-            } catch (Throwable $e) {
-                error_log('Aggiorna database: rilascio del lock non riuscito: ' . $e->getMessage());
+            if ($lock !== null) {
+                try {
+                    $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+                } catch (Throwable $e) {
+                    error_log('Aggiorna database: rilascio del lock non riuscito: ' . $e->getMessage());
+                }
             }
         }
 
         return Response::redirect($this->basePath . '/admin/tecnico');
+    }
+
+    /** Nome del lock di "Aggiorna database": il nome del database entra come hash, MySQL 5.7 accetta al massimo 64 caratteri. */
+    public static function migrateLockName(string $database): string
+    {
+        return 'migrate:' . sha1($database); // 8 + 40 caratteri
     }
 
     public function save(Request $r): Response
@@ -201,11 +214,10 @@ final class AdminTechController
             'csrf' => $csrf,
             'flash' => $extra['flash'] ?? null,
             'flashError' => $extra['flashError'] ?? null,
-            'pending' => (new Migrator($this->db, $this->root . '/migrations'))->pending(),
+            'pending' => ($this->pendingMigrations)(),
             'errors' => $extra['errors'] ?? [],
             'values' => $values,
-            'logoUrl' => (string) $this->config->get('branding.logo', '') !== ''
-                ? $this->basePath . '/media/' . $this->config->get('branding.logo') : '',
+            'logoUrl' => $this->branding->logoUrl($this->basePath) ?? '',
             'hasSmtpPass' => (string) $this->config->get('smtp.pass', '') !== '',
             'hasGoogleSecret' => (string) $this->config->get('google.client_secret', '') !== '',
             'canRemoveGoogle' => (string) $this->config->get('google.client_id', '') !== '',

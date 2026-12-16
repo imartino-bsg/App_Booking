@@ -7,6 +7,7 @@ namespace Tests\Integration\Web;
 use App\Config\InstallConfig;
 use App\Http\Response;
 use App\Security\Role;
+use App\Web\AdminTechController;
 use Tests\Support\WebTestCase;
 
 final class AdminTechTest extends WebTestCase
@@ -353,5 +354,30 @@ final class AdminTechTest extends WebTestCase
         } finally {
             self::$db->insert('schema_migrations', ['version' => '001_schema.sql', 'applied_at' => '2026-12-01 00:00:00']);
         }
+    }
+
+    public function test_update_database_is_refused_while_another_one_holds_the_lock(): void
+    {
+        $last = $this->forgetLastMigration();
+        $lock = AdminTechController::migrateLockName((string) self::$db->value('SELECT DATABASE()'));
+        $this->assertSame(1, (int) self::$db->value('SELECT GET_LOCK(?, 0)', [$lock]));
+        try {
+            $this->loginAdmin(Role::Installer);
+            $this->assertSame(302, $this->request('POST', '/admin/tecnico/aggiorna-database', ['_csrf' => $this->csrf()])->status);
+            $this->assertStringContainsString('Aggiornamento già in corso', $this->request('GET', '/admin/tecnico')->body);
+            $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [$last]));
+        } finally {
+            self::$db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+            $this->restoreMigrations();
+        }
+    }
+
+    /** MySQL 5.7 accetta nomi di lock fino a 64 caratteri: il nome del database (fino a 64) entra come hash. */
+    public function test_migrate_lock_name_stays_within_64_characters(): void
+    {
+        $long = str_repeat('d', 64);
+        $this->assertLessThanOrEqual(64, strlen(AdminTechController::migrateLockName($long)));
+        $this->assertStringStartsWith('migrate:', AdminTechController::migrateLockName($long));
+        $this->assertNotSame(AdminTechController::migrateLockName('booking_a'), AdminTechController::migrateLockName('booking_b'));
     }
 }
