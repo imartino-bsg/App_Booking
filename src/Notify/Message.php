@@ -6,7 +6,7 @@ namespace App\Notify;
 
 final class Message
 {
-    /** @param list<array{name:string,content:string,mime:string}> $attachments */
+    /** @param list<array{name:string,content:string,mime:string,cid?:string}> $attachments con cid: immagine inline (src="cid:...") */
     public function __construct(
         public readonly Kind $kind,
         public readonly Recipient $to,

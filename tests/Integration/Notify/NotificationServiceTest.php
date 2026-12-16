@@ -85,6 +85,49 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertSame('sent', self::$db->value('SELECT status FROM notification_log'));
     }
 
+    public function test_salon_logo_is_embedded_inline_when_configured(): void
+    {
+        $data = sys_get_temp_dir() . '/ndata_' . bin2hex(random_bytes(5));
+        mkdir($data . '/uploads', 0775, true);
+        $logo = str_repeat('a', 32) . '.png';
+        file_put_contents($data . '/uploads/' . $logo, base64_decode(\Tests\Unit\Support\UploadsTest::PNG));
+        try {
+            $config = InstallConfig::fromArray([
+                'app' => ['base_url' => 'https://salonegiulia.it', 'timezone' => 'Europe/Rome'],
+                'branding' => ['salon_name' => 'Salone Giulia', 'logo' => $logo],
+                'paths' => ['data' => $data],
+            ]);
+            $this->service($config, [new EmailChannel($this->mailer)])->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        } finally {
+            unlink($data . '/uploads/' . $logo);
+            rmdir($data . '/uploads');
+            rmdir($data);
+        }
+        $m = $this->mailer->sent[0];
+        $inline = array_values(array_filter($m['attachments'], static fn (array $a): bool => isset($a['cid'])));
+        $this->assertCount(1, $inline);
+        $this->assertSame('logo', $inline[0]['cid']);
+        $this->assertSame('image/png', $inline[0]['mime']);
+        $this->assertSame(base64_decode(\Tests\Unit\Support\UploadsTest::PNG), $inline[0]['content']);
+        $this->assertStringContainsString('<img src="cid:logo" alt="Salone Giulia"', $m['html']);
+        $this->assertSame('appuntamento.ics', $m['attachments'][0]['name'], 'il calendario resta un allegato normale');
+    }
+
+    public function test_no_inline_logo_without_logo_or_with_a_missing_file(): void
+    {
+        $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        $config = InstallConfig::fromArray([
+            'app' => ['base_url' => 'https://salonegiulia.it', 'timezone' => 'Europe/Rome'],
+            'branding' => ['salon_name' => 'Salone Giulia', 'logo' => str_repeat('b', 32) . '.png'],
+            'paths' => ['data' => sys_get_temp_dir() . '/non-esiste-' . bin2hex(random_bytes(4))],
+        ]);
+        $this->service($config, [new EmailChannel($this->mailer)])->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        foreach ($this->mailer->sent as $m) {
+            $this->assertSame([], array_filter($m['attachments'], static fn (array $a): bool => isset($a['cid'])));
+            $this->assertStringNotContainsString('cid:', $m['html']);
+        }
+    }
+
     public function test_html_is_escaped(): void
     {
         $a = AppointmentFactory::make();

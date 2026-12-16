@@ -219,9 +219,10 @@ final class AccountController
             'customerPhone' => (string) $c->phone,
         ];
         $body = $this->view->render('email/data-deletion-request', $data);
-        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body]);
+        $logo = $this->branding->emailLogo();
+        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body, 'logoCid' => $logo['cid'] ?? null]);
         $text = "Il cliente ha chiesto la cancellazione dei propri dati.\n\nNome: {$c->name}\nEmail: {$data['customerEmail']}\nTelefono: {$data['customerPhone']}\n";
-        $this->mailer->send($to, $this->branding->salonName(), $subject, $html, $text, []);
+        $this->mailer->send($to, $this->branding->salonName(), $subject, $html, $text, $logo === null ? [] : [$logo]);
     }
 
     /** Email del salone, altrimenti del primo titolare. */

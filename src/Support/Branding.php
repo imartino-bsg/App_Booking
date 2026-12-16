@@ -8,6 +8,8 @@ use App\Config\InstallConfig;
 
 final class Branding
 {
+    public const EMAIL_LOGO_CID = 'logo';
+    private const EMAIL_LOGO_MAX_BYTES = 1048576;
     private const FONTS = [
         'moderno' => 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
         'elegante' => 'Georgia, "Times New Roman", serif',
@@ -45,6 +47,36 @@ final class Branding
         $logo = (string) $this->config->get('branding.logo', '');
 
         return $logo === '' ? null : $basePath . '/media/' . rawurlencode($logo);
+    }
+
+    /**
+     * Logo da incorporare nelle email HTML come allegato inline (Content-ID "logo", nel layout <img src="cid:logo">):
+     * le immagini remote sono spesso bloccate dai programmi di posta. Null se non c'è un logo, se il file manca o se
+     * supera EMAIL_LOGO_MAX_BYTES (non lo alleghiamo a ogni email).
+     * @return array{name:string,content:string,mime:string,cid:string}|null
+     */
+    public function emailLogo(): ?array
+    {
+        $logo = (string) $this->config->get('branding.logo', '');
+        if (preg_match('/^[0-9a-f]{32}\.(jpg|png|webp)$/D', $logo, $m) !== 1) {
+            return null;
+        }
+        $path = (string) $this->config->get('paths.data', dirname(__DIR__, 2) . '/data') . '/uploads/' . $logo;
+        if (!is_file($path) || filesize($path) > self::EMAIL_LOGO_MAX_BYTES) {
+            return null;
+        }
+        $content = @file_get_contents($path);
+        if ($content === false) {
+            return null;
+        }
+        $ext = $m[1];
+
+        return [
+            'name' => 'logo.' . $ext,
+            'content' => $content,
+            'mime' => ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'][$ext],
+            'cid' => self::EMAIL_LOGO_CID,
+        ];
     }
 
     /**

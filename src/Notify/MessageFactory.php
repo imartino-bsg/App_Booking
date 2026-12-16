@@ -83,7 +83,7 @@ final class MessageFactory
         return $this->build($k, $a, new Recipient($this->salonName(), $email, null), $subject, []);
     }
 
-    /** @param list<array{name:string,content:string,mime:string}> $attachments */
+    /** @param list<array{name:string,content:string,mime:string,cid?:string}> $attachments */
     private function build(Kind $k, Appointment $a, Recipient $to, string $subject, array $attachments): Message
     {
         $data = [
@@ -99,8 +99,12 @@ final class MessageFactory
             'accountUrl' => rtrim((string) $this->config->get('app.base_url', ''), '/') . '/account',
             'source' => $a->source,
         ];
+        $logo = $this->branding->emailLogo();
+        if ($logo !== null) {
+            $attachments[] = $logo;
+        }
         $body = $this->view->render('email/' . $k->value, $data);
-        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body]);
+        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body, 'logoCid' => $logo['cid'] ?? null]);
 
         return new Message($k, $to, $subject, $html, self::toText($body), $attachments);
     }

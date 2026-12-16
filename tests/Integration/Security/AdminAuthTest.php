@@ -666,4 +666,29 @@ final class AdminAuthTest extends DbTestCase
         $this->assertSame('::ffff:1.2.3.4', AdminAuth::ipKey('::ffff:1.2.3.4'), 'IPv4 mappato: resta per indirizzo');
         $this->assertSame('sconosciuto', AdminAuth::ipKey('sconosciuto'));
     }
+
+    public function test_reset_email_embeds_the_salon_logo(): void
+    {
+        $data = sys_get_temp_dir() . '/adata_' . bin2hex(random_bytes(5));
+        mkdir($data . '/uploads', 0775, true);
+        $logo = str_repeat('c', 32) . '.png';
+        file_put_contents($data . '/uploads/' . $logo, base64_decode(\Tests\Unit\Support\UploadsTest::PNG));
+        try {
+            $config = InstallConfig::fromArray([
+                'app' => ['base_url' => 'https://salone.example'],
+                'branding' => ['salon_name' => 'Salone Rosa', 'logo' => $logo],
+                'paths' => ['data' => $data],
+            ]);
+            $auth = new AdminAuth(self::$db, Session::forTesting(), $this->mailer, new View(__DIR__ . '/../../../templates'), $config, $this->clock);
+            $auth->createUser('t@x.it', 'passwordgiusta1', Role::Owner);
+            $auth->startReset('t@x.it');
+        } finally {
+            unlink($data . '/uploads/' . $logo);
+            rmdir($data . '/uploads');
+            rmdir($data);
+        }
+        $mail = $this->mailer->sent[0];
+        $this->assertSame('logo', $mail['attachments'][0]['cid'] ?? null);
+        $this->assertStringContainsString('src="cid:logo"', $mail['html']);
+    }
 }

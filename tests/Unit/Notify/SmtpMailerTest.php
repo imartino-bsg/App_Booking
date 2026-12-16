@@ -58,6 +58,20 @@ final class SmtpMailerTest extends TestCase
         $this->assertStringContainsString('appuntamento.ics', $all);
     }
 
+    public function test_attachment_with_cid_is_embedded_inline(): void
+    {
+        $png = base64_decode(\Tests\Unit\Support\UploadsTest::PNG);
+        $this->mailer('dev')->send('anna@example.test', 'Anna', 'Oggetto', '<p><img src="cid:logo" alt=""></p>', 'x', [
+            ['name' => 'logo.png', 'content' => $png, 'mime' => 'image/png', 'cid' => 'logo'],
+            ['name' => 'appuntamento.ics', 'content' => "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", 'mime' => 'text/calendar; charset=utf-8; method=PUBLISH'],
+        ]);
+        $raw = (string) file_get_contents((glob($this->dir . '/*.eml') ?: [''])[0]);
+        $this->assertStringContainsString('multipart/related', $raw);
+        $this->assertMatchesRegularExpression('/^Content-ID: <logo>/mi', $raw);
+        $this->assertMatchesRegularExpression('/^Content-Disposition: inline; filename=logo\.png/mi', $raw);
+        $this->assertMatchesRegularExpression('/^Content-Disposition: attachment; filename=appuntamento\.ics/mi', $raw);
+    }
+
     public function test_file_mode_is_refused_outside_dev(): void
     {
         $this->expectException(\App\Notify\MailerConfigError::class);

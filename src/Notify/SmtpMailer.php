@@ -56,7 +56,11 @@ final class SmtpMailer implements Mailer
         $m->Body = $html;
         $m->AltBody = $text;
         foreach ($attachments as $a) {
-            $m->addStringAttachment($a['content'], $a['name'], PHPMailer::ENCODING_BASE64, $a['mime']);
+            if (isset($a['cid'])) {
+                $m->addStringEmbeddedImage($a['content'], $a['cid'], $a['name'], PHPMailer::ENCODING_BASE64, $a['mime']);
+            } else {
+                $m->addStringAttachment($a['content'], $a['name'], PHPMailer::ENCODING_BASE64, $a['mime']);
+            }
         }
         if ($toFile) {
             $m->preSend(); // compone il messaggio completo (intestazioni To/Subject comprese) senza inviarlo

@@ -232,10 +232,11 @@ final class AdminAuth
         ];
         $subject = 'Reimposta la password';
         $body = $this->view->render('email/password-reset', $data);
-        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body]);
+        $logo = $branding->emailLogo();
+        $html = $this->view->render('email/layout', $data + ['title' => $subject, 'body' => $body, 'logoCid' => $logo['cid'] ?? null]);
         $text = 'Per scegliere una nuova password apri questo link (valido 1 ora): ' . $data['resetUrl'] . "\n";
 
-        $this->mailer->send((string) $row['email'], '', $subject, $html, $text, []);
+        $this->mailer->send((string) $row['email'], '', $subject, $html, $text, $logo === null ? [] : [$logo]);
     }
 
     /**
