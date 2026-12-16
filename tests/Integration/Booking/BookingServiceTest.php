@@ -479,10 +479,10 @@ final class BookingServiceTest extends DbTestCase
         $this->assertSame([null, null], [$card->phone, $card->email]);
     }
 
-    public function test_salon_update_of_manual_appointment_never_clears_a_google_customer_card(): void
+    public function test_salon_update_of_manual_appointment_never_touches_a_google_customer_card(): void
     {
-        // Appuntamento manuale collegato per telefono al cliente Google: i vuoti valgono per l'appuntamento,
-        // non per la scheda di chi accede con Google; i valori nuovi invece arrivano anche alla scheda.
+        // R22: la scheda di un cliente Google non si modifica mai dall'agenda, né svuotata né sovrascritta.
+        // I contatti dell'appuntamento manuale invece seguono la scheda dell'agenda (U1).
         $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00', phone: '333 123 4567'), false);
         $this->assertSame($this->cliente->id, $a->customerId);
 
@@ -491,9 +491,10 @@ final class BookingServiceTest extends DbTestCase
         $card = $this->customers->findById($this->cliente->id);
         $this->assertSame(['+393331234567', 'anna@example.com'], [$card->phone, $card->email]);
 
-        $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', email: 'anna.nuova@example.com'), false);
-        $this->assertSame('anna.nuova@example.com', $this->customers->findById($this->cliente->id)->email);
-        $this->assertSame('+393331234567', $this->customers->findById($this->cliente->id)->phone);
+        $u = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', phone: '333 999 8888', email: 'anna.nuova@example.com'), false);
+        $this->assertSame(['+393339998888', 'anna.nuova@example.com'], [$u->customerPhone, $u->customerEmail]);
+        $card = $this->customers->findById($this->cliente->id);
+        $this->assertSame(['+393331234567', 'anna@example.com', 'Anna Bianchi'], [$card->phone, $card->email, $card->name]);
     }
 
     public function test_salon_move_keeps_historical_snapshot_and_duration(): void

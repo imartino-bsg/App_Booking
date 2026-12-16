@@ -105,20 +105,16 @@ final class CustomerRepository
     }
 
     /**
-     * Contatti scritti dall'agenda: i valori nuovi sostituiscono i vecchi, un null li cancella, tranne per un
-     * cliente Google, i cui contatti non si svuotano da qui.
+     * Contatti scritti dall'agenda: i valori nuovi sostituiscono i vecchi, un null li cancella. La scheda di un
+     * cliente Google non si tocca mai da qui (R22): i suoi contatti sono quelli che ha dato lui.
      */
     public function updateContacts(int $id, ?string $normalizedPhone, ?string $email): void
     {
         $c = $this->findById($id);
-        if ($c === null) {
+        if ($c === null || $c->googleSub !== null) {
             return;
         }
-        $google = $c->googleSub !== null;
-        $this->db->update('customers', [
-            'phone' => $normalizedPhone ?? ($google ? $c->phone : null),
-            'email' => $email ?? ($google ? $c->email : null),
-        ], ['id' => $id]);
+        $this->db->update('customers', ['phone' => $normalizedPhone, 'email' => $email], ['id' => $id]);
     }
 
     /** Senza telefono né email non c'è nulla da archiviare: restituisce null. */
