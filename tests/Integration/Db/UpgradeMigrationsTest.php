@@ -131,4 +131,38 @@ final class UpgradeMigrationsTest extends TestCase
             ), 'c')
         );
     }
+
+    /**
+     * Prima della correzione del Task B4, "39 333 1234567" scritto senza + diventava +39393331234567. La 004 corregge
+     * solo i valori che, tolto il 39 in più, sono un cellulare italiano plausibile (+39 3…, 9–10 cifre dopo il 39);
+     * non unisce clienti: due schede con lo stesso numero restano due (vale la più vecchia, findByPhone).
+     */
+    public function test_004_fixes_phones_saved_with_a_doubled_39_and_merges_nothing(): void
+    {
+        $this->migrateUpTo('003_invii_in_corso.sql');
+        $customer = fn (string $name, ?string $phone): int => $this->db->insert('customers', ['name' => $name, 'phone' => $phone, 'created_at' => '2026-12-01 09:00:00']);
+        $anna = $customer('Anna', '+393331234567');           // già corretto
+        $doppio = $customer('Anna bis', '+39393331234567');   // vecchia regola: 39 raddoppiato (cellulare di 10 cifre)
+        $nove = $customer('Bea', '+3939333123456');           // 39 raddoppiato, cellulare di 9 cifre
+        $cell393 = $customer('Carla', '+393931234567');       // cellulare nazionale 393 1234567: resta
+        $fisso = $customer('Dora', '+39390212345678');        // non è un cellulare: resta
+        $estero = $customer('Eva', '+41791234567');
+        $niente = $customer('Fede', null);
+        $appt = $this->appointment('2026-12-17 09:00:00', phone: '+39393331234567');
+
+        $this->migrateUpTo('004_telefoni.sql');
+
+        $phones = array_column($this->db->all('SELECT id, phone FROM customers ORDER BY id'), 'phone', 'id');
+        $this->assertSame([
+            $anna => '+393331234567',
+            $doppio => '+393331234567',
+            $nove => '+39333123456',
+            $cell393 => '+393931234567',
+            $fisso => '+39390212345678',
+            $estero => '+41791234567',
+            $niente => null,
+        ], $phones);
+        $this->assertSame(7, (int) $this->db->value('SELECT COUNT(*) FROM customers'), 'nessuna unione automatica');
+        $this->assertSame('+393331234567', $this->db->value('SELECT customer_phone FROM appointments WHERE id = ?', [$appt]));
+    }
 }
