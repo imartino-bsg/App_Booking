@@ -161,7 +161,10 @@ final class InstallTest extends DbTestCase
     {
         $this->app = $this->installedApp();
 
-        $this->assertSame(404, $this->get()->status);
+        $page = $this->get();
+        $this->assertSame(404, $page->status);
+        $this->assertStringContainsString('<html lang="it">', $page->body);
+        $this->assertStringContainsString('Pagina non trovata', $page->body);
         $this->assertSame(404, $this->post(['step' => '1'])->status);
         $this->assertSame(404, $this->get('/install/rewrite-check')->status);
     }

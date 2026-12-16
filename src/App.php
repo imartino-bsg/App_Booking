@@ -48,6 +48,7 @@ use App\Web\AdminTechController;
 use App\Web\BookingApiController;
 use App\Web\BookingController;
 use App\Web\CatalogSelection;
+use App\Web\ErrorResponses;
 use App\Web\GoogleAuthController;
 use App\Web\InstallController;
 use App\Web\MediaController;
@@ -250,14 +251,19 @@ final class App
         $user = $this->adminAuth()->current();
         if ($user === null) {
             return $api
-                ? Response::json(['error' => 'Non autenticato'], 401)
+                ? $this->errors()->unauthenticatedJson()
                 : Response::redirect($this->basePath . '/admin/login');
         }
         if (!$user->role->allows($role)) {
-            return $api ? Response::json(['error' => 'Non consentito'], 403) : Response::html('Accesso non consentito', 403);
+            return $this->errors()->forbidden($api);
         }
 
         return null;
+    }
+
+    public function errors(): ErrorResponses
+    {
+        return $this->service('errors', fn () => new ErrorResponses($this->view, $this->branding(), $this->basePath));
     }
 
     public function customers(): CustomerRepository
@@ -402,7 +408,7 @@ final class App
     {
         $isInstall = $r->path === '/install' || str_starts_with($r->path, '/install/');
         if ($this->config->isInstalled() && $isInstall) {
-            return Response::html('Pagina non trovata', 404);
+            return $this->errors()->notFound();
         }
         if (!$this->config->isInstalled() && !$isInstall && !str_starts_with($r->path, '/assets/')) {
             return Response::redirect($this->basePath . '/install');

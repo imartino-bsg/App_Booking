@@ -217,6 +217,7 @@ final class AdminAuthTest extends DbTestCase
 
         $api = $app->requireAdmin(new Request('GET', '/admin/api/day'), Role::Owner);
         $this->assertSame(401, $api->status);
+        $this->assertSame(['error' => 'Non autenticato'], json_decode($api->body, true));
     }
 
     public function test_require_admin_enforces_roles(): void
@@ -226,8 +227,14 @@ final class AdminAuthTest extends DbTestCase
         $app->adminAuth()->attempt('o@x.it', 'passwordgiusta1', '1.1.1.1');
 
         $this->assertNull($app->requireAdmin(new Request('GET', '/admin'), Role::Owner));
-        $this->assertSame(403, $app->requireAdmin(new Request('GET', '/admin/tecnico'), Role::Installer)->status);
-        $this->assertSame(403, $app->requireAdmin(new Request('GET', '/admin/api/day'), Role::Installer)->status);
+        $page = $app->requireAdmin(new Request('GET', '/admin/tecnico'), Role::Installer);
+        $this->assertSame(403, $page->status);
+        $this->assertStringContainsString('<html lang="it">', $page->body, 'pagina completa dal template, non testo nudo');
+        $this->assertStringContainsString('Accesso non consentito', $page->body);
+        $this->assertStringContainsString('href="/sub/admin"', $page->body);
+        $api = $app->requireAdmin(new Request('GET', '/admin/api/day'), Role::Installer);
+        $this->assertSame(403, $api->status);
+        $this->assertSame(['error' => 'Non consentito'], json_decode($api->body, true));
     }
 
     public function test_login_over_http_needs_csrf_and_uses_base_path(): void
