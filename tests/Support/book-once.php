@@ -20,15 +20,12 @@ use App\Notify\Kind;
 use App\Notify\Notifier;
 use App\Schedule\DayContextLoader;
 use App\Schedule\ScheduleRepository;
+use Tests\Support\DbTestCase;
+use Tests\Support\FixedClock;
 
 require __DIR__ . '/../../vendor/autoload.php';
 
 date_default_timezone_set('Europe/Rome');
-
-$env = static function (string $name, string $default): string {
-    $v = getenv($name);
-    return ($v === false || $v === '') ? $default : $v;
-};
 
 try {
     if ($argc < 4) {
@@ -39,10 +36,11 @@ try {
     $start = new DateTimeImmutable($argv[3]);
     $customerId = (int) ($argv[4] ?? 1);
 
+    // Stessa connessione dei test (variabili TEST_DB_*), senza ricreare il database.
     $db = Database::connect(
-        'mysql:host=' . $env('TEST_DB_HOST', '127.0.0.1') . ';charset=utf8mb4;dbname=' . $env('TEST_DB_NAME', 'booking_test'),
-        $env('TEST_DB_USER', 'booking'),
-        $env('TEST_DB_PASS', 'booking')
+        DbTestCase::dsn(DbTestCase::databaseName()),
+        DbTestCase::env('TEST_DB_USER', 'booking'),
+        DbTestCase::env('TEST_DB_PASS', 'booking')
     );
     $operators = new OperatorRepository($db);
     $appointments = new AppointmentRepository($db);
@@ -60,7 +58,8 @@ try {
             public function notify(Kind $kind, App\Booking\Appointment $a): void
             {
             }
-        }
+        },
+        new FixedClock('2026-12-15 08:00'),
     );
     $customer = $customers->findById($customerId) ?? throw new RuntimeException("Cliente $customerId inesistente");
 
@@ -71,7 +70,7 @@ try {
         }
     }
 
-    $a = $service->bookOnline(new BookingRequest([$serviceId], $operatorId, $start), $customer, new DateTimeImmutable('2026-12-15 08:00'));
+    $a = $service->bookOnline(new BookingRequest([$serviceId], $operatorId, $start), $customer, (new FixedClock('2026-12-15 08:00'))->now());
     echo "prenotato {$a->id}\n";
     exit(0);
 } catch (SlotUnavailable $e) {

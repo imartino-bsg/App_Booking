@@ -9,6 +9,7 @@ use App\Availability\Rules;
 use App\Availability\Slot;
 use App\Availability\TimeRange;
 use App\Catalog\OperatorRepository;
+use App\Clock;
 use App\Catalog\Service;
 use App\Catalog\ServiceRepository;
 use App\Config\Settings;
@@ -24,7 +25,8 @@ use InvalidArgumentException;
 
 /**
  * Nucleo delle prenotazioni. Ogni scrittura apre l'unica transazione (Database::transaction non è annidabile)
- * e prende prima il blocco sulle righe degli operatori; le notifiche partono solo dopo il commit.
+ * e prende prima il blocco sulle righe degli operatori coinvolti (per una modifica: il vecchio e il nuovo, in
+ * ordine di id); le notifiche partono solo dopo il commit.
  */
 final class BookingService
 {
@@ -40,6 +42,7 @@ final class BookingService
         private AvailabilityCalculator $calculator,
         private Settings $settings,
         private Notifier $notifier,
+        private Clock $clock,
     ) {
     }
 
@@ -116,7 +119,7 @@ final class BookingService
                 $this->manualRow($m, $range, $customer?->id, $m->customerName, $prepared['phone'], $this->emailOrNull($m)) + [
                     'source' => 'manual',
                     'status' => 'confirmed',
-                    'created_at' => (new DateTimeImmutable('now', $m->start->getTimezone()))->format(self::FORMAT),
+                    'created_at' => $this->clock->now()->format(self::FORMAT),
                 ],
                 $prepared['rows']
             );
@@ -130,10 +133,7 @@ final class BookingService
     {
         $prepared = $this->prepareManual($m);
 
-        $appointment = $this->db->transaction(function () use ($id, $m, $force, $prepared): Appointment {
-            $this->lockOperators([$m->operatorId]);
-            $existing = $this->requireConfirmed($id);
-
+        $appointment = $this->withAppointmentLocked($id, [$m->operatorId], function (Appointment $existing) use ($id, $m, $force, $prepared): Appointment {
             // Stessi servizi e nessuna durata forzata: lo storico (nomi, prezzi, durata) resta intatto.
             $currentIds = array_map(static fn (AppointmentService $s) => $s->serviceId, $existing->services);
             $requestedIds = $this->cleanServiceIds($m->serviceIds);
@@ -184,14 +184,7 @@ final class BookingService
     /** Annulla in transazione, con il blocco sull'operatore; $customerId non null = disdetta del cliente. */
     private function cancelLocked(int $id, DateTimeImmutable $now, ?int $customerId): Appointment
     {
-        $existing = $this->appointments->findById($id);
-        if ($existing === null) {
-            throw new NotFound();
-        }
-
-        return $this->db->transaction(function () use ($id, $now, $customerId, $existing): Appointment {
-            $this->lockOperators([$existing->operatorId]);
-            $current = $this->requireConfirmed($id);
+        return $this->withAppointmentLocked($id, [], function (Appointment $current) use ($id, $now, $customerId): Appointment {
             if ($customerId !== null) {
                 if ($current->customerId !== $customerId) {
                     throw new NotFound();
@@ -205,6 +198,43 @@ final class BookingService
 
             return $this->appointments->findById($id);
         });
+    }
+
+    /**
+     * Esegue $fn in transazione con il blocco sull'operatore attuale dell'appuntamento e su $operatorIds (in ordine
+     * di id, prima di ogni altra lettura). Se nel frattempo un'altra richiesta l'ha spostato su un operatore non
+     * bloccato, si ricomincia con quello.
+     * @template T
+     * @param array<int> $operatorIds
+     * @param callable(Appointment):T $fn riceve l'appuntamento confermato, riletto sotto il blocco
+     * @return T
+     * @throws NotFound
+     */
+    private function withAppointmentLocked(int $id, array $operatorIds, callable $fn): mixed
+    {
+        $operatorId = $this->appointments->findById($id)?->operatorId ?? throw new NotFound();
+        for ($attempt = 1; ; $attempt++) {
+            $locked = array_merge($operatorIds, [$operatorId]);
+            $moved = null;
+            $result = $this->db->transaction(function () use ($id, $locked, $fn, &$moved): mixed {
+                $this->lockOperators($locked);
+                $current = $this->requireConfirmed($id);
+                if (!in_array($current->operatorId, $locked, true)) {
+                    $moved = $current->operatorId;
+
+                    return null;
+                }
+
+                return $fn($current);
+            });
+            if ($moved === null) {
+                return $result;
+            }
+            if ($attempt >= 3) {
+                throw new \RuntimeException("Appuntamento $id spostato di continuo: operazione non riuscita.");
+            }
+            $operatorId = $moved;
+        }
     }
 
     private function requireConfirmed(int $id): Appointment

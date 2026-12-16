@@ -33,18 +33,19 @@ final class ConcurrencyTest extends DbTestCase
         $script = __DIR__ . '/../../Support/book-once.php';
         $cmd = [PHP_BINARY, $script, (string) $service, (string) $operator, '2026-12-16 10:00', (string) $customer, $startAt];
 
+        // stderr confluisce in stdout: leggere due pipe una dopo l'altra può bloccarsi se il processo riempie
+        // il buffer di quella non ancora letta.
         $procs = [];
         $pipes = [];
         for ($i = 0; $i < 2; $i++) {
-            $procs[$i] = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes[$i]);
+            $procs[$i] = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes[$i]);
             $this->assertIsResource($procs[$i]);
         }
         $codes = [];
         $output = [];
         foreach ($procs as $i => $proc) {
-            $output[$i] = stream_get_contents($pipes[$i][1]) . stream_get_contents($pipes[$i][2]);
+            $output[$i] = stream_get_contents($pipes[$i][1]);
             fclose($pipes[$i][1]);
-            fclose($pipes[$i][2]);
             $codes[$i] = proc_close($proc);
         }
 

@@ -44,11 +44,13 @@ final class BookingServiceTest extends DbTestCase
     private int $giulia;
     private int $marco;
     private Customer $cliente;
+    private FixedClock $clock;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->now = (new FixedClock('2026-12-15 08:00'))->now();
+        $this->clock = new FixedClock('2026-12-15 08:00');
+        $this->now = $this->clock->now();
         $this->spy = new SpyNotifier();
         $services = new ServiceRepository(self::$db);
         $operators = new OperatorRepository(self::$db);
@@ -65,7 +67,8 @@ final class BookingServiceTest extends DbTestCase
             $this->customers,
             new AvailabilityCalculator(),
             $settings,
-            $this->spy
+            $this->spy,
+            $this->clock,
         );
 
         $this->taglio = $services->save(new Service(null, 'Donna', 'Taglio donna', 45, 2500, true, 1));
@@ -276,9 +279,9 @@ final class BookingServiceTest extends DbTestCase
     {
         $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
         $this->spy->reset();
-        $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->dt('2026-12-15 10:00'));
+        $this->svc->cancelByCustomer($a->id, $this->cliente->id, $this->dt('2026-12-15 09:59'));
         $this->assertSame('cancelled', $this->appointments->findById($a->id)->status);
-        $this->assertSame('2026-12-15 10:00:00', self::$db->value('SELECT cancelled_at FROM appointments WHERE id = ?', [$a->id]));
+        $this->assertSame('2026-12-15 09:59:00', self::$db->value('SELECT cancelled_at FROM appointments WHERE id = ?', [$a->id]));
         $this->assertSame([Kind::CancelledByCustomer, Kind::SalonCancellation], $this->spy->kinds());
     }
 
@@ -430,5 +433,60 @@ final class BookingServiceTest extends DbTestCase
         $this->assertSame('11:30', $u->end->format('H:i'));
         $o = $this->svc->updateBySalon($a->id, $this->manual($this->giulia, '2026-12-16 10:00', [$this->taglio, $this->piega], 20), false);
         $this->assertSame('10:20', $o->end->format('H:i'));
+    }
+
+    public function test_manual_created_at_comes_from_the_injected_clock(): void
+    {
+        $this->clock->set('2026-12-15 07:42:13');
+        $a = $this->svc->createManual($this->manual($this->giulia, '2026-12-16 10:00'), false);
+        $this->assertSame('2026-12-15 07:42:13', self::$db->value('SELECT created_at FROM appointments WHERE id = ?', [$a->id]));
+    }
+
+    /**
+     * Chi sposta un appuntamento a un altro operatore blocca anche il vecchio: altrimenti una disdetta del cliente
+     * (che blocca il vecchio operatore) e lo spostamento procedono insieme sulla stessa riga.
+     */
+    public function test_salon_move_to_another_operator_waits_for_the_lock_on_the_old_operator(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->assertLockedOperatorBlocks($this->giulia, function () use ($a): void {
+            $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:00'), false);
+        });
+        $this->assertSame($this->giulia, $this->appointments->findById($a->id)->operatorId);
+    }
+
+    public function test_salon_move_waits_for_the_lock_on_the_new_operator(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->assertLockedOperatorBlocks($this->marco, function () use ($a): void {
+            $this->svc->updateBySalon($a->id, $this->manual($this->marco, '2026-12-16 14:00'), false);
+        });
+    }
+
+    public function test_salon_cancel_waits_for_the_lock_on_the_operator(): void
+    {
+        $a = $this->online([$this->taglio], $this->giulia, '2026-12-16 10:00');
+        $this->assertLockedOperatorBlocks($this->giulia, function () use ($a): void {
+            $this->svc->cancelBySalon($a->id, $this->now);
+        });
+        $this->assertSame('confirmed', $this->appointments->findById($a->id)->status);
+    }
+
+    /** Un'altra connessione tiene il blocco sull'operatore: $action deve fermarsi in attesa (qui: timeout di 1 s). */
+    private function assertLockedOperatorBlocks(int $operatorId, callable $action): void
+    {
+        $other = \App\Db\Database::connect(self::dsn(self::databaseName()), self::env('TEST_DB_USER', 'booking'), self::env('TEST_DB_PASS', 'booking'));
+        $other->pdo()->beginTransaction();
+        $other->all('SELECT id FROM operators WHERE id = ? FOR UPDATE', [$operatorId]);
+        self::$db->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        try {
+            $action();
+            $this->fail("Atteso il blocco sull'operatore $operatorId");
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('1205', $e->getMessage()); // Lock wait timeout exceeded
+        } finally {
+            self::$db->exec('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+            $other->pdo()->rollBack();
+        }
     }
 }

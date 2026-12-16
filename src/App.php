@@ -324,6 +324,7 @@ final class App
                 new AvailabilityCalculator(),
                 $this->settings(),
                 $this->notifier(),
+                $this->clock(),
             );
         });
     }
