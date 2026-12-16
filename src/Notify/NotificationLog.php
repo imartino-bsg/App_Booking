@@ -11,12 +11,30 @@ final class NotificationLog
 {
     private const MAX_ERROR = 255;
 
-    /** @param list<string> $secrets valori da non salvare mai negli errori (utente e password SMTP) */
+    /** @var list<string> forme da mascherare, dalle più lunghe */
+    private readonly array $secrets;
+
+    /** Utente e password SMTP non finiscono mai negli errori salvati, né in chiaro né nelle forme codificate. */
     public function __construct(
         private readonly Database $db,
         private readonly Clock $clock,
-        private readonly array $secrets = [],
+        string $smtpUser = '',
+        #[\SensitiveParameter] string $smtpPass = '',
     ) {
+        $forms = [];
+        foreach ([$smtpUser, $smtpPass] as $secret) {
+            if ($secret !== '') {
+                // in chiaro, AUTH LOGIN (base64) e nelle URL (percent-encoding)
+                array_push($forms, $secret, base64_encode($secret), rawurlencode($secret), urlencode($secret));
+            }
+        }
+        if ($smtpUser !== '' || $smtpPass !== '') {
+            // AUTH PLAIN: base64 di "\0utente\0password"
+            $forms[] = base64_encode("\0" . $smtpUser . "\0" . $smtpPass);
+        }
+        $forms = array_values(array_unique($forms));
+        usort($forms, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        $this->secrets = $forms;
     }
 
     /** $ref distingue invii dello stesso tipo per lo stesso appuntamento (il promemoria: l'orario di inizio). */

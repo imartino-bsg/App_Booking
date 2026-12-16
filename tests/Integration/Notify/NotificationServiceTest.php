@@ -60,7 +60,7 @@ final class NotificationServiceTest extends DbTestCase
     {
         $view = new View(__DIR__ . '/../../../templates');
         $factory = new MessageFactory($view, $config, $this->settings, new IcsGenerator(), new FixedClock('2026-12-15 18:00'));
-        return new NotificationService($channels, $factory, new NotificationLog(self::$db, new FixedClock('2026-12-15 18:07:09'), ['smtp-utente', 'P4ss!segreta']));
+        return new NotificationService($channels, $factory, new NotificationLog(self::$db, new FixedClock('2026-12-15 18:07:09'), 'smtp-utente', 'P4ss!segreta'));
     }
 
     public function test_confirmation_mail_to_customer_with_ics(): void
@@ -220,6 +220,26 @@ final class NotificationServiceTest extends DbTestCase
         $this->assertLessThanOrEqual(255, mb_strlen($error));
         $this->assertStringNotContainsString('smtp-utente', $error);
         $this->assertStringNotContainsString('P4ss!segreta', $error);
+    }
+
+    /** Il dialogo SMTP riportato da PHPMailer contiene le credenziali codificate (AUTH LOGIN e AUTH PLAIN). */
+    public function test_encoded_credentials_are_masked_too(): void
+    {
+        $user = 'smtp-utente';
+        $pass = 'P4ss!segreta';
+        $forms = [
+            base64_encode($user), base64_encode($pass), base64_encode("\0" . $user . "\0" . $pass),
+            rawurlencode($pass), urlencode($pass), rawurlencode($user . ':' . $pass),
+        ];
+        $this->mailer->failWith(new RuntimeException('CLIENT -> SERVER: ' . implode(' | ', $forms)));
+        $this->svc->notify(Kind::BookingConfirmed, AppointmentFactory::make());
+        $error = (string) self::$db->value('SELECT error FROM notification_log');
+
+        foreach ($forms as $form) {
+            $this->assertStringNotContainsString($form, $error);
+        }
+        $this->assertStringNotContainsString('P4ss', $error);
+        $this->assertStringStartsWith('CLIENT -> SERVER: ***', $error);
     }
 
     public function test_channel_that_cannot_send_is_reported_in_the_error_log(): void
