@@ -88,6 +88,40 @@ final class DatabaseTest extends DbTestCase
 
     public function test_setup_truncates_fk_linked_tables(): void
     {
+        $op = self::$db->insert('operators', ['name' => 'Anna']);
+        self::$db->insert('operator_shifts', ['operator_id' => $op, 'weekday' => 1, 'start_time' => '09:00', 'end_time' => '12:00']);
+        self::$db->insert('settings', ['name' => 'z', 'value' => '1']);
+
+        $this->setUp(); // la stessa pulizia che precede ogni test
+
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM operators'));
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM operator_shifts'), 'tabella figlia svuotata nonostante la FK');
+        $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM settings'));
+        $this->assertSame(1, (int) self::$db->value('SELECT @@FOREIGN_KEY_CHECKS'), 'controllo delle FK riattivato');
+        $this->assertSame(1, self::$db->insert('operators', ['name' => 'B']), 'TRUNCATE riparte dal primo id');
+    }
+
+    public function test_insert_rejects_empty_row(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        self::$db->insert('operators', []);
+    }
+
+    public function test_update_rejects_empty_row(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        self::$db->update('operators', [], ['id' => 1]);
+    }
+
+    public function test_update_rejects_empty_where_and_changes_nothing(): void
+    {
+        self::$db->insert('operators', ['name' => 'A']);
+        self::$db->insert('operators', ['name' => 'B']);
+        try {
+            self::$db->update('operators', ['name' => 'Tutti'], []);
+            $this->fail('eccezione attesa: un UPDATE senza WHERE cambierebbe ogni riga');
+        } catch (\InvalidArgumentException) {
+        }
+        $this->assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM operators WHERE name = 'Tutti'"));
     }
 }

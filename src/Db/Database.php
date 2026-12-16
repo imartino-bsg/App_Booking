@@ -75,8 +75,12 @@ final class Database
         return $this->run($sql, $p)->rowCount();
     }
 
+    /** @param array<string,mixed> $row non vuota */
     public function insert(string $table, array $row): int
     {
+        if ($row === []) {
+            throw new \InvalidArgumentException("Insert su $table senza colonne");
+        }
         $cols = array_keys($row);
         $sql = sprintf(
             'INSERT INTO %s (%s) VALUES (%s)',
@@ -88,16 +92,23 @@ final class Database
         return (int) $this->pdo->lastInsertId();
     }
 
+    /**
+     * @param array<string,mixed> $row non vuota
+     * @param array<string,mixed> $where non vuota: un UPDATE su tutta la tabella si scrive esplicitamente con exec()
+     */
     public function update(string $table, array $row, array $where): int
     {
-        $set = implode(', ', array_map(fn ($c) => $this->ident($c) . ' = ?', array_keys($row)));
-        $sql = 'UPDATE ' . $this->ident($table) . ' SET ' . $set;
-        $params = array_values($row);
-        if ($where !== []) {
-            $sql .= ' WHERE ' . implode(' AND ', array_map(fn ($c) => $this->ident($c) . ' = ?', array_keys($where)));
-            $params = array_merge($params, array_values($where));
+        if ($row === []) {
+            throw new \InvalidArgumentException("Update su $table senza colonne");
         }
-        return $this->run($sql, $params)->rowCount();
+        if ($where === []) {
+            throw new \InvalidArgumentException("Update su $table senza condizione");
+        }
+        $set = implode(', ', array_map(fn ($c) => $this->ident($c) . ' = ?', array_keys($row)));
+        $sql = 'UPDATE ' . $this->ident($table) . ' SET ' . $set
+            . ' WHERE ' . implode(' AND ', array_map(fn ($c) => $this->ident($c) . ' = ?', array_keys($where)));
+
+        return $this->run($sql, array_merge(array_values($row), array_values($where)))->rowCount();
     }
 
     public function transaction(callable $fn): mixed
