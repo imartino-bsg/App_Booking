@@ -153,7 +153,10 @@ final class Session
         unset($_SESSION[$k]);
     }
 
-    /** Identificativo della sessione (avvia quella reale se serve). */
+    /**
+     * Identificativo della sessione (avvia quella reale se serve). Dopo close() non la riavvia: se in questa
+     * richiesta la sessione non era mai stata avviata restituisce '' (prima chiamare reopen()).
+     */
     public function id(): string
     {
         if ($this->memory !== null) {

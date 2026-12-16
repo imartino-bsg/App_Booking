@@ -92,7 +92,8 @@ final class ErrorPageTest extends TestCase
     /** Un vero errore fatale (memoria esaurita) in un processo separato: il gestore di chiusura manda la pagina. */
     public function test_registered_handler_sends_page_on_real_fatal_error(): void
     {
-        $script = tempnam(sys_get_temp_dir(), 'fatal_') . '.php';
+        $base = (string) tempnam(sys_get_temp_dir(), 'fatal_'); // crea il file $base: va tolto anche lui
+        $script = $base . '.php';
         file_put_contents($script, '<?php require ' . var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true) . ";\n"
             . "App\\Http\\ErrorPage::registerFatalHandler(static fn (): string => '/prenota');\n"
             . "ini_set('memory_limit', '16M');\n"
@@ -101,6 +102,7 @@ final class ErrorPageTest extends TestCase
             exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=0 -d log_errors=0 ' . escapeshellarg($script), $out, $code);
         } finally {
             unlink($script);
+            unlink($base);
         }
         $body = implode("\n", $out);
         $this->assertNotSame(0, $code);
