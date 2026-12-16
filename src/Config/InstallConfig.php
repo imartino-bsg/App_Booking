@@ -76,8 +76,10 @@ final class InstallConfig
      * contiene password), poi rinominato sul file finale. In caso di errore il file esistente resta com'era e il
      * messaggio dice quale passo è fallito.
      * @param array<string,mixed> $data
+     * @param (\Closure(string):void)|null $afterTmpWrite chiamata col percorso del file temporaneo appena scritto,
+     *        prima di chmod e rename (test: verifica dei permessi con cui il file nasce)
      */
-    public static function write(string $path, array $data): void
+    public static function write(string $path, array $data, ?\Closure $afterTmpWrite = null): void
     {
         $tmp = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
         $code = '<?php return ' . var_export($data, true) . ";\n";
@@ -86,6 +88,9 @@ final class InstallConfig
             error_clear_last();
             if (@file_put_contents($tmp, $code) !== strlen($code)) {
                 throw new RuntimeException(self::failure($path, 'file temporaneo non scritto'));
+            }
+            if ($afterTmpWrite !== null) {
+                $afterTmpWrite($tmp);
             }
             if (!@chmod($tmp, 0640)) {
                 throw new RuntimeException(self::failure($path, 'permessi del file temporaneo non impostati'));

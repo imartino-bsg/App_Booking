@@ -96,6 +96,25 @@ final class InstallConfigTest extends TestCase
         $this->assertSame('0640', substr(sprintf('%o', fileperms($this->path)), -4));
     }
 
+    /** Il file temporaneo contiene le password: deve nascere già 0640, non diventarlo solo con chmod. */
+    public function test_tmp_file_is_created_0640_before_chmod_and_rename(): void
+    {
+        $seen = [];
+        $old = umask(0);
+        try {
+            InstallConfig::write($this->path, ['smtp' => ['pass' => 'segreta']], function (string $tmp) use (&$seen): void {
+                clearstatcache();
+                $seen[] = [$tmp, substr(sprintf('%o', fileperms($tmp)), -4)];
+            });
+        } finally {
+            umask($old);
+        }
+        $this->assertCount(1, $seen);
+        $this->assertStringStartsWith($this->path . '.', $seen[0][0]);
+        $this->assertStringEndsWith('.tmp', $seen[0][0]);
+        $this->assertSame('0640', $seen[0][1]);
+    }
+
     public function test_empty_dsn_is_not_installed(): void
     {
         $this->assertFalse(InstallConfig::fromArray(['db' => ['dsn' => '']])->isInstalled());
