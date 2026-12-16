@@ -66,4 +66,39 @@ final class RouterTest extends TestCase
         $r->add('POST', '/prenota/telefono', fn() => Response::html('post'));
         $this->assertSame('post', $r->dispatch($this->req('POST', '/prenota/telefono'))->body);
     }
+
+    public function test_head_is_dispatched_to_get_with_empty_body(): void
+    {
+        $r = new Router();
+        $r->add('GET', '/privacy', fn() => new Response(200, 'contenuto', ['Content-Type' => 'text/html; charset=utf-8', 'X-Test' => '1']));
+        $res = $r->dispatch($this->req('HEAD', '/privacy'));
+        $this->assertSame(200, $res->status);
+        $this->assertSame('', $res->body);
+        $this->assertSame('1', $res->headers['X-Test']);
+        $this->assertSame('text/html; charset=utf-8', $res->headers['Content-Type']);
+    }
+
+    public function test_head_on_unknown_path_is_404_and_on_post_only_path_is_405(): void
+    {
+        $r = new Router();
+        $r->add('POST', '/admin/login', fn() => Response::html('x'));
+        $this->assertSame(404, $r->dispatch($this->req('HEAD', '/altro'))->status);
+        $this->assertSame(405, $r->dispatch($this->req('HEAD', '/admin/login'))->status);
+    }
+
+    public function test_head_prefers_explicit_head_route(): void
+    {
+        $r = new Router();
+        $r->add('HEAD', '/x', fn() => new Response(204));
+        $r->add('GET', '/x', fn() => Response::html('get'));
+        $this->assertSame(204, $r->dispatch($this->req('HEAD', '/x'))->status);
+    }
+
+    public function test_duplicate_placeholder_is_rejected_when_route_is_added(): void
+    {
+        $r = new Router();
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('{id}');
+        $r->add('GET', '/a/{id}/b/{id}', fn() => Response::html('x'));
+    }
 }
