@@ -251,7 +251,10 @@ final class AdminAgendaTest extends WebTestCase
 
         $conflict = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30'])), 409);
         $this->assertSame([], $conflict['conflicts']);
-        $this->assertSame([['id' => $block['id'], 'start' => '10:00', 'end' => '11:00', 'reason' => 'Corso']], $conflict['blocks']);
+        $this->assertSame([[
+            'id' => $block['id'], 'start' => '10:00', 'end' => '11:00', 'reason' => 'Corso',
+            'from' => '2026-12-16 10:00', 'to' => '2026-12-16 11:00',
+        ]], $conflict['blocks']);
         $this->assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM appointments'));
 
         $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody(['time' => '10:30', 'force' => true])), 201);
@@ -266,8 +269,42 @@ final class AdminAgendaTest extends WebTestCase
         ));
 
         $conflict = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $this->manualBody(['time' => '16:00', 'customerName' => 'Anna Rossi'])), 409);
-        $this->assertSame([['id' => $closure, 'start' => '00:00', 'end' => '24:00', 'reason' => null]], $conflict['blocks']);
+        $this->assertSame([[
+            'id' => $closure, 'start' => '00:00', 'end' => '24:00', 'reason' => null,
+            'from' => '2026-12-15 12:00', 'to' => '2026-12-17 12:00',
+        ]], $conflict['blocks']);
         $this->assertSame([], $this->spy->calls);
+    }
+
+    public function test_409_for_an_appointment_across_midnight_shows_the_block_on_both_days(): void
+    {
+        $this->loginAdmin(Role::Owner);
+        $closure = (new \App\Schedule\ScheduleRepository(self::$db))->addClosure(new \App\Schedule\Closure(
+            null, null, new \DateTimeImmutable('2026-12-16 23:00'), new \DateTimeImmutable('2026-12-17 01:00'), 'Inventario'
+        ));
+
+        $conflict = $this->json($this->api('POST', '/admin/api/appointments', $this->manualBody([
+            'time' => '23:30', 'durationMinutes' => 60,
+        ])), 409);
+        $this->assertSame([[
+            'id' => $closure, 'start' => '23:00', 'end' => '01:00', 'reason' => 'Inventario',
+            'from' => '2026-12-16 23:00', 'to' => '2026-12-17 01:00',
+        ]], $conflict['blocks']);
+    }
+
+    public function test_update_without_contact_keys_keeps_them_and_empty_values_clear_them(): void
+    {
+        // U1: chiave assente = invariato; chiave presente e vuota = cancellato (agenda.js le manda sempre).
+        $this->loginAdmin(Role::Owner);
+        $id = $this->insertAppointment(self::DAY . ' 10:00', source: 'manual');
+        $body = $this->manualBody(['customerName' => 'Anna Rossi']);
+        unset($body['phone'], $body['email']);
+
+        $kept = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $body), 200);
+        $this->assertSame(['+393331234567', 'anna@example.com'], [$kept['phone'], $kept['email']]);
+
+        $cleared = $this->json($this->api('PUT', '/admin/api/appointments/' . $id, $body + ['phone' => '', 'email' => '']), 200);
+        $this->assertSame([null, null], [$cleared['phone'], $cleared['email']]);
     }
 
     public function test_create_validation_errors(): void

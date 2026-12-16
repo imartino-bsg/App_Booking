@@ -7,6 +7,7 @@ namespace App\Web;
 use App\Booking\Appointment;
 use App\Booking\AppointmentService;
 use App\Booking\ManualAppointment;
+use App\Catalog\Operator;
 use App\Catalog\OperatorRepository;
 use App\Catalog\ServiceRepository;
 use App\Customers\PhoneNumber;
@@ -42,10 +43,11 @@ final class AgendaInput
     {
         $errors = [];
 
-        $operatorId = $this->operatorId($in['operatorId'] ?? null);
-        if ($operatorId === null) {
+        $operator = $this->operator($in['operatorId'] ?? null);
+        $operatorId = $operator?->id;
+        if ($operator === null) {
             $errors['operatorId'] = 'Scegli un operatore.';
-        } elseif (!$this->operators->findById($operatorId)->active && $operatorId !== $existing?->operatorId) {
+        } elseif (!$operator->active && $operator->id !== $existing?->operatorId) {
             $errors['operatorId'] = 'Operatore non più attivo.';
         }
 
@@ -119,6 +121,8 @@ final class AgendaInput
                 $email === '' ? null : $email,
                 ($in['sendEmails'] ?? false) === true,
                 $notes === '' ? null : $notes,
+                array_key_exists('phone', $in),
+                array_key_exists('email', $in),
             ),
             'force' => ($in['force'] ?? false) === true,
             'errors' => [],
@@ -137,7 +141,7 @@ final class AgendaInput
         $rawOperator = $in['operatorId'] ?? null;
         $operatorId = null;
         if ($rawOperator !== null && $rawOperator !== '') {
-            $operatorId = $this->operatorId($rawOperator);
+            $operatorId = $this->operator($rawOperator)?->id;
             if ($operatorId === null) {
                 $errors['operatorId'] = 'Scegli un operatore.';
             }
@@ -179,11 +183,11 @@ final class AgendaInput
         ];
     }
 
-    private function operatorId(mixed $raw): ?int
+    private function operator(mixed $raw): ?Operator
     {
         $id = self::positiveInt($raw);
 
-        return $id !== null && $this->operators->findById($id) !== null ? $id : null;
+        return $id === null ? null : $this->operators->findById($id);
     }
 
     /** @return list<int> vuota se l'input non è una lista di id validi */

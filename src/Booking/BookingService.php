@@ -155,12 +155,16 @@ final class BookingService
                 $email = $existing->customerEmail;
                 $customerId = $existing->customerId;
             } else {
-                // U1: su un appuntamento manuale vale ciò che c'è nella scheda, anche vuoto; la scheda cliente segue.
-                $phone = $prepared['phone'];
-                $email = $this->emailOrNull($m);
+                // U1: su un appuntamento manuale vale ciò che c'è nella scheda, anche vuoto (campo assente = invariato);
+                // la scheda cliente segue.
+                $phone = $m->phoneGiven ? $prepared['phone'] : $existing->customerPhone;
+                $email = $m->emailGiven ? $this->emailOrNull($m) : $existing->customerEmail;
                 $customerId = $existing->customerId;
                 if ($customerId !== null) {
-                    $this->customers->updateContacts($customerId, $phone, $email);
+                    $this->customers->updateContacts($customerId, array_merge(
+                        $m->phoneGiven ? ['phone' => $phone] : [],
+                        $m->emailGiven ? ['email' => $email] : [],
+                    ));
                 } else {
                     $customerId = $this->customers->findOrCreateManual($name, $phone, $email)?->id;
                 }
@@ -309,7 +313,7 @@ final class BookingService
                 static fn (Closure $c): bool => $c->operatorId === null || $c->operatorId === $m->operatorId
             ));
             if ($conflicts !== [] || $blocks !== []) {
-                throw new OverlapConflict($conflicts, $blocks);
+                throw new OverlapConflict($conflicts, $blocks, $range);
             }
         }
 

@@ -402,11 +402,15 @@ final class AdminAgendaController
         return Response::json(['errors' => $errors], 422);
     }
 
-    /** 409 con gli appuntamenti sovrapposti e i blocchi/chiusure toccati (ritagliati sul giorno dell'appuntamento). */
+    /**
+     * 409 con gli appuntamenti sovrapposti e i blocchi/chiusure toccati. Le ore di un blocco sono ritagliate sui
+     * giorni dell'appuntamento ("24:00" se continua oltre); from/to danno le date complete, come in /admin/api/day.
+     */
     private static function conflict(OverlapConflict $e, DateTimeImmutable $start): Response
     {
-        $dayStart = $start->setTime(0, 0);
-        $dayEnd = $dayStart->modify('+1 day')->setTime(0, 0);
+        $windowStart = ($e->range?->start ?? $start)->setTime(0, 0);
+        $last = $e->range === null ? $start : $e->range->end->modify('-1 second');
+        $windowEnd = $last->modify('+1 day')->setTime(0, 0);
 
         return Response::json([
             'conflicts' => array_map(static fn (Appointment $a): array => [
@@ -417,9 +421,11 @@ final class AdminAgendaController
             ], $e->conflicts),
             'blocks' => array_map(static fn (Block $b): array => [
                 'id' => $b->id,
-                'start' => max($b->start, $dayStart)->format('H:i'),
-                'end' => $b->end >= $dayEnd ? '24:00' : $b->end->format('H:i'),
+                'start' => max($b->start, $windowStart)->format('H:i'),
+                'end' => $b->end >= $windowEnd ? '24:00' : $b->end->format('H:i'),
                 'reason' => $b->reason,
+                'from' => $b->start->format('Y-m-d H:i'),
+                'to' => $b->end->format('Y-m-d H:i'),
             ], $e->blocks),
         ], 409);
     }
