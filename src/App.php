@@ -476,25 +476,8 @@ final class App
         if (PHP_SAPI === 'cli-server') {
             return true; // il server integrato di PHP passa già ogni indirizzo a index.php (e servirebbe una sola richiesta per volta)
         }
-        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
-        if (preg_match('/^[A-Za-z0-9.-]+(:\d{1,5})?$/', $host) !== 1) {
-            return false;
-        }
 
-        // Ci si collega all'indirizzo del server stesso (SERVER_ADDR, porta SERVER_PORT): l'header Host viene dal
-        // visitatore e serve solo come nome del sito. Senza SERVER_ADDR valido si usa il nome (come prima).
-        $addr = (string) ($_SERVER['SERVER_ADDR'] ?? '');
-        $port = (string) ($_SERVER['SERVER_PORT'] ?? '');
-        if (filter_var($addr, FILTER_VALIDATE_IP) === false || preg_match('/^\d{1,5}$/', $port) !== 1) {
-            $addr = null;
-        } else {
-            $host = preg_replace('/:\d+$/', '', $host) . ':' . $port;
-        }
-
-        return RequirementsChecker::probeUrl(
-            (self::requestIsHttps() ? 'https' : 'http') . '://' . $host . $this->basePath . '/install/rewrite-check',
-            $addr,
-        );
+        return RequirementsChecker::probeRewrite($_SERVER, $this->basePath);
     }
 
     public function handle(Request $r): Response

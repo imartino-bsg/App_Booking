@@ -74,6 +74,46 @@ final class RequirementsChecker
     }
 
     /**
+     * Sonda di mod_rewrite per la richiesta in corso ($server è $_SERVER): chiede {basePath}/install/rewrite-check.
+     *
+     * 1. Se la richiesta è arrivata direttamente (nessun header X-Forwarded-Proto/Forwarded) e SERVER_ADDR e
+     *    SERVER_PORT sono validi, ci si collega al server stesso con lo schema del server (https solo con HTTPS=on):
+     *    l'header Host del visitatore serve solo come nome del sito.
+     * 2. Se quel tentativo fallisce, o la richiesta è passata da un proxy (TLS terminato a monte: lo schema del
+     *    visitatore non è quello della porta del server), si riprova una sola volta col nome del sito come prima,
+     *    sulla porta predefinita dello schema del visitatore. Esposizione invariata: solo prima dell'installazione,
+     *    percorso fisso, corpo "ok".
+     *
+     * @param array<string, mixed> $server
+     * @param (callable(string, ?string): bool)|null $probe predefinito probeUrl
+     */
+    public static function probeRewrite(array $server, string $basePath, ?callable $probe = null): bool
+    {
+        $probe ??= static fn (string $url, ?string $connectTo): bool => self::probeUrl($url, $connectTo);
+        $host = (string) ($server['HTTP_HOST'] ?? '');
+        if (preg_match('/^[A-Za-z0-9.-]+(:\d{1,5})?$/', $host) !== 1) {
+            return false;
+        }
+        $path = $basePath . '/install/rewrite-check';
+        $directHttps = !in_array(strtolower((string) ($server['HTTPS'] ?? '')), ['', 'off'], true);
+        $forwardedProto = strtolower(trim((string) ($server['HTTP_X_FORWARDED_PROTO'] ?? '')));
+        $forwarded = $forwardedProto !== '' || trim((string) ($server['HTTP_FORWARDED'] ?? '')) !== '';
+
+        $addr = (string) ($server['SERVER_ADDR'] ?? '');
+        $port = (string) ($server['SERVER_PORT'] ?? '');
+        if (!$forwarded && filter_var($addr, FILTER_VALIDATE_IP) !== false && preg_match('/^\d{1,5}$/', $port) === 1) {
+            $name = (string) preg_replace('/:\d+$/', '', $host);
+            if ($probe(($directHttps ? 'https' : 'http') . '://' . $name . ':' . $port . $path, $addr)) {
+                return true;
+            }
+        }
+
+        $https = $directHttps || $forwardedProto === 'https';
+
+        return $probe(($https ? 'https' : 'http') . '://' . $host . $path, null);
+    }
+
+    /**
      * Richiesta GET con timeout breve: true solo se la risposta diretta è 200 con corpo "ok".
      * Solo http/https e nessun reindirizzamento seguito: la sonda non deve poter essere portata altrove.
      */
