@@ -240,10 +240,6 @@ final class App
         return $this->services['uploads'] ??= new Uploads($this->dataDir() . '/uploads');
     }
 
-    /**
-     * Sostituisce le immagini caricate (test, con un passo di spostamento che accetta file non arrivati via HTTP).
-     * I controller già costruiti vengono ricostruiti alla prossima richiesta.
-     */
     /** Attesa del lock dell'ultimo passo della procedura guidata (test: 0 per non aspettare). */
     public function useInstallLockWait(int $seconds): void
     {
@@ -251,6 +247,10 @@ final class App
         unset($this->services['installController']);
     }
 
+    /**
+     * Sostituisce le immagini caricate (test, con un passo di spostamento che accetta file non arrivati via HTTP).
+     * I controller già costruiti vengono ricostruiti alla prossima richiesta.
+     */
     public function useUploads(Uploads $u): void
     {
         foreach (array_keys($this->services) as $name) {
