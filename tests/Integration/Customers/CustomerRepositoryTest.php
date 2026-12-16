@@ -103,4 +103,22 @@ final class CustomerRepositoryTest extends DbTestCase
         $this->assertSame('x@example.com', $c->email);
         $this->assertNotSame($a->id, $c->id);
     }
+
+    /**
+     * Regola di unione: con più clienti sullo stesso telefono (due account Google della stessa famiglia) vale il più
+     * vecchio, cioè l'id più basso. È quello che findByPhone restituisce, a cui l'agenda collega gli appuntamenti
+     * manuali, e la registrazione Google si unisce a un cliente esistente solo se quel cliente non ha già Google.
+     */
+    public function test_find_by_phone_with_duplicates_returns_lowest_id_and_merge_follows_it(): void
+    {
+        $mamma = $this->repo->registerGoogleCustomer(new GoogleIdentity('g-1', 'mamma@example.com', 'Mamma', true), '+393331234567', $this->now);
+        $figlia = $this->repo->registerGoogleCustomer(new GoogleIdentity('g-2', 'figlia@example.com', 'Figlia', true), '+393331234567', $this->now);
+        $this->assertGreaterThan($mamma->id, $figlia->id);
+
+        $this->assertSame($mamma->id, $this->repo->findByPhone('+393331234567')->id);
+        $this->assertSame($mamma->id, $this->repo->findOrCreateManual('Rossi', '+393331234567', null)->id);
+        $terza = $this->repo->registerGoogleCustomer(new GoogleIdentity('g-3', 'nonna@example.com', 'Nonna', true), '+393331234567', $this->now);
+        $this->assertNotContains($terza->id, [$mamma->id, $figlia->id]);
+        $this->assertSame('g-1', $this->repo->findById($mamma->id)->googleSub);
+    }
 }

@@ -27,6 +27,11 @@ final class CustomerRepository
         return $this->fetch('google_sub = ?', [$sub]);
     }
 
+    /**
+     * Con più clienti sullo stesso telefono (es. due account Google di una famiglia) restituisce il più vecchio
+     * (id più basso): è a lui che si collegano gli appuntamenti manuali e con lui si unisce una registrazione
+     * Google, se non ha già un account Google.
+     */
     public function findByPhone(string $normalized): ?Customer
     {
         return $this->fetch('phone = ?', [$normalized]);
